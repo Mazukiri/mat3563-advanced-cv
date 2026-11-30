@@ -1,0 +1,385 @@
+\documentclass[aspectratio=169, 10pt]{beamer}
+
+\usepackage{fontspec}
+\setsansfont{DejaVu Sans}
+\setmainfont{DejaVu Sans}
+\setmonofont{DejaVu Sans Mono}
+
+\usetheme{Madrid}
+\usecolortheme{default}
+
+% Tông xanh dương hoàng gia & khối đỏ/xanh lá theo đúng phong cách mẫu
+\definecolor{HUSBlue}{RGB}{44, 44, 178}
+\definecolor{HUSDark}{RGB}{32, 32, 132}
+\definecolor{HUSRed}{RGB}{185, 16, 16}
+\definecolor{HUSGreen}{RGB}{22, 122, 62}
+
+\setbeamercolor{structure}{fg=HUSBlue}
+\setbeamercolor{frametitle}{bg=HUSBlue, fg=white}
+\setbeamercolor{title}{bg=HUSBlue, fg=white}
+\setbeamercolor{block title}{bg=HUSDark, fg=white}
+\setbeamercolor{block body}{bg=HUSBlue!8, fg=black}
+\setbeamercolor{block title alerted}{bg=HUSRed, fg=white}
+\setbeamercolor{block body alerted}{bg=HUSRed!8, fg=black}
+\setbeamercolor{block title example}{bg=HUSGreen, fg=white}
+\setbeamercolor{block body example}{bg=HUSGreen!8, fg=black}
+
+\setbeamertemplate{navigation symbols}{}
+% Footline tối giản: chỉ số trang góc phải dưới (y hệt slide mẫu 1/25)
+\setbeamertemplate{footline}{%
+  \hfill{\scriptsize\color{black!75}\insertframenumber\,/\,\inserttotalframenumber}\hspace*{0.4cm}\vspace*{0.2cm}%
+}
+
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath, amssymb}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, shapes.geometric}
+
+\title{ƯỚC LƯỢNG ĐỘ SÂU VÀ CHUYỂN ĐỘNG CAMERA TỰ GIÁM SÁT\\CHO BỐI CẢNH GIAO THÔNG ĐÔ THỊ}
+\author{GVHD: TS. Cao Văn Chung\\Sinh viên (Nhóm 07): Mai Hoàng Đức -- 22001565}
+\institute{Khoa Toán - Cơ - Tin học\\Trường Đại học Khoa học Tự nhiên, ĐHQGHN}
+\date{Ngày 30 tháng 11 năm 2026}
+
+\begin{document}
+
+% ==================== SLIDE 1: TRANG BÌA ====================
+\begin{frame}
+  \titlepage
+\end{frame}
+
+% ==================== SLIDE 2: NỘI DUNG TRÌNH BÀY ====================
+\begin{frame}{Nội dung trình bày}
+  \tableofcontents
+\end{frame}
+
+% ==================== PHẦN 1: GIỚI THIỆU & DỮ LIỆU ====================
+\section{Giới thiệu \& Dữ liệu}
+
+\begin{frame}{Giới thiệu -- Đặt vấn đề}
+\begin{columns}[T, onlytextwidth]
+  \begin{column}{0.48\textwidth}
+    \begin{block}{Bối cảnh}
+      \begin{itemize}
+        \item Độ sâu đơn ảnh là nền tảng cho ADAS và giao thông đô thị.
+        \item Tự giám sát từ video: \textbf{không cần LiDAR} khi huấn luyện.
+        \item Thách thức: xe chuyển động gây ``lỗ đen'' độ sâu, biên vật mờ.
+      \end{itemize}
+    \end{block}
+    \vspace{0.25cm}
+    \begin{alertblock}{Mục tiêu giữa kỳ}
+      Tái lập chuẩn Monodepth2, đề xuất \textbf{2 cải tiến} (che vật động + chưng cất DA-V2), đối sánh với \textbf{Depth Anything V2} \& \textbf{SfM}, xuất \textbf{ONNX di động}.
+    \end{alertblock}
+  \end{column}
+  \begin{column}{0.49\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{figures/qualitative.png}\\[0.15cm]
+    {\footnotesize\color{HUSBlue} Hình: Minh họa ước lượng độ sâu trên cảnh giao thông KITTI}
+  \end{column}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Bộ dữ liệu \& Giao thức đánh giá}
+\begin{columns}[T, onlytextwidth]
+  \begin{column}{0.46\textwidth}
+    \textbf{Dữ liệu KITTI Raw (Eigen split):}
+    \begin{itemize}
+      \item \textbf{Train (\textit{eigen\_zhou}):} 39.810 bộ ba ảnh ($640\times 192$).
+      \item \textbf{Test (\textit{Eigen}):} 697 ảnh LiDAR (crop Garg, $\le 80\,\text{m}$).
+      \item \textbf{Huấn luyện:} 20 epoch, batch 12, \texttt{bf16}, lặp \textbf{3 seed}.
+    \end{itemize}
+    \vspace{0.25cm}
+    \textbf{Ba giao thức đánh giá:}
+    \begin{itemize}
+      \item \textbf{Median Scaling} (chuẩn Monodepth2).
+      \item \textbf{Scale + Shift} (so sánh công bằng DA-V2).
+      \item \textbf{Metric (m)} từ độ cao camera $1.65\,\text{m}$ (không GT).
+    \end{itemize}
+  \end{column}
+  \begin{column}{0.51\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{results/curves.png}\\[0.1cm]
+    {\footnotesize\color{HUSBlue} Hình: Hội tụ trên tập validation KITTI qua 20 epoch}
+  \end{column}
+\end{columns}
+\end{frame}
+
+% ==================== PHẦN 2: MÔ HÌNH NỀN TẢNG MONODEPTH2 ====================
+\section{Mô hình nền tảng Monodepth2}
+
+\begin{frame}{Kiến trúc tự giám sát Monodepth2}
+\begin{columns}[T, onlytextwidth]
+  \begin{column}{0.46\textwidth}
+    \textbf{Hai mạng học đồng thời:}
+    \begin{itemize}
+      \item \textbf{DepthNet:} U-Net Encoder--Decoder (ResNet18 / ResNet50 / MobileNetV3-L).
+      \item \textbf{PoseNet:} Ước lượng chuyển động 6-DoF $T_{t\to t'}$ giữa khung hình liên tiếp.
+    \end{itemize}
+    \vspace{0.2cm}
+    \textbf{Hàm mất mát cốt lõi:}
+    \[
+      \mathcal{L}_p = \min_{t' \in \{t\pm 1\}}\Bigl[0.85\,\frac{1-\text{SSIM}}{2} + 0.15\,\|I_t - I_{t'\to t}\|_1\Bigr]
+    \]
+    \begin{itemize}
+      \item \textbf{Min-reprojection:} xử lý vùng che khuất.
+      \item \textbf{Auto-masking:} lọc pixel tĩnh / đồng tốc.
+    \end{itemize}
+  \end{column}
+  \begin{column}{0.51\textwidth}
+    \centering
+    \vspace{0.3cm}
+    \begin{tikzpicture}[
+      node distance=0.6cm and 0.6cm,
+      box/.style={draw=HUSDark, fill=HUSBlue!10, rounded corners=4pt, minimum width=2.5cm, minimum height=0.8cm, align=center, font=\scriptsize\bfseries},
+      loss/.style={draw=HUSRed, fill=HUSRed!10, rounded corners=4pt, minimum width=3.4cm, minimum height=0.85cm, align=center, font=\scriptsize\bfseries},
+      arr/.style={-{Stealth[length=2.2mm]}, thick, HUSDark}
+    ]
+      \node[box] (it) {Khung đích $I_t$};
+      \node[box, right=0.8cm of it] (is) {Khung nguồn $I_{t\pm 1}$};
+      \node[box, below=0.65cm of it] (dn) {DepthNet\\(ResNet / MobileNet)};
+      \node[box, below=0.65cm of is] (pn) {PoseNet\\(6-DoF $T_{t\to t'}$)};
+      \node[box, below=0.7cm of dn, xshift=1.65cm, fill=HUSGreen!12, draw=HUSGreen] (warp) {Chiếu ngược \& Tái dựng $I_{t'\to t}$};
+      \node[loss, below=0.65cm of warp] (lp) {Min-Reproj + Auto-Mask\\+ Smoothness Loss};
+
+      \draw[arr] (it) -- (dn);
+      \draw[arr] (it) -- (pn);
+      \draw[arr] (is) -- (pn);
+      \draw[arr] (dn.south) -- (warp.north west);
+      \draw[arr] (pn.south) -- (warp.north east);
+      \draw[arr] (warp) -- (lp);
+    \end{tikzpicture}\\[0.2cm]
+    {\footnotesize\color{HUSBlue} Hình: Luồng huấn luyện tự giám sát Monodepth2}
+  \end{column}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Tái lập Baseline \& Thí nghiệm Ablation}
+\begin{table}
+\centering
+\small
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Cấu hình} & \textbf{AbsRel}$\downarrow$ & \textbf{SqRel}$\downarrow$ & \textbf{RMSE}$\downarrow$ & \textbf{RMSElog}$\downarrow$ & $\boldsymbol{\delta<1.25}\uparrow$ \\
+\midrule
+Monodepth2 (paper gốc) & 0.115 & 0.903 & 4.863 & 0.193 & 0.877 \\
+\texttt{base\_r18} (3 seed) & \textbf{0.115} & 0.915 & \textbf{4.826} & \textbf{0.192} & \textbf{0.878} \\
+\texttt{noauto\_r18} (bỏ auto-mask) & 0.120 & 1.138 & 5.132 & 0.197 & 0.876 \\
+\texttt{avgreproj\_r18} (avg thay min) & 0.118 & 0.898 & 4.919 & 0.199 & 0.867 \\
+\texttt{base\_r50} (ResNet50) & \textbf{0.108} & \textbf{0.828} & \textbf{4.675} & \textbf{0.187} & \textbf{0.887} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\vspace{0.2cm}
+\begin{exampleblock}{Kết luận Baseline}
+  \begin{itemize}
+    \item Tái lập khớp tuyệt đối bài báo gốc (AbsRel $0.115$, RMSE $4.826 < 4.863$).
+    \item Bỏ \textbf{auto-mask} làm SqRel tăng mạnh ($0.915 \to 1.138$); bỏ \textbf{min-reproj} giảm $\delta < 1.25$ ($0.878 \to 0.867$).
+  \end{itemize}
+\end{exampleblock}
+\end{frame}
+
+% ==================== PHẦN 3: HAI CẢI TIẾN ĐỀ XUẤT ====================
+\section{Hai cải tiến đề xuất}
+
+\begin{frame}{Cải tiến 1: Che đối tượng động có chọn lọc (2 vòng)}
+\begin{columns}[T, onlytextwidth]
+  \begin{column}{0.44\textwidth}
+    \begin{alertblock}{Vòng 1: Che mọi xe/người}
+      \begin{itemize}
+        \item Dùng YOLO11m-seg che 100\% xe/người.
+        \item Mất tín hiệu của \textbf{xe đang đỗ}.
+        \item AbsRel giảm: $0.115 \to 0.138$.
+      \end{itemize}
+    \end{alertblock}
+    \vspace{0.2cm}
+    \begin{exampleblock}{Vòng 2: Chỉ che vật mâu thuẫn}
+      \begin{itemize}
+        \item Lọc theo sai số tái dựng \& lệch DA-V2.
+        \item Chỉ che \textbf{14.8\% vật} (\textbf{8.0\% pixel}).
+        \item Bảo toàn xe đỗ, RMSE $4.826 \to 4.814$.
+      \end{itemize}
+    \end{exampleblock}
+  \end{column}
+  \begin{column}{0.53\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{figures/masks.png}\\[0.15cm]
+    {\footnotesize\color{HUSBlue} Hình: So sánh mặt nạ vòng 1 (toàn bộ) và vòng 2 (chọn lọc)}
+  \end{column}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Cải tiến 2: Chưng cất tri thức từ Depth Anything V2-Large}
+\begin{columns}[T, onlytextwidth]
+  \begin{column}{0.48\textwidth}
+    \begin{block}{Hàm mất mát kết hợp}
+      \[
+        \mathcal{L} = \mathcal{L}_{\text{self-sup}} + w \cdot \mathcal{L}_{\text{SSI}}(\hat{d}_{\text{student}}, \hat{d}_{\text{DA-V2-L}})
+      \]
+      \begin{itemize}
+        \item Chuẩn hóa bất biến tỷ lệ \& dịch chuyển (median + MAD).
+        \item Khảo sát trọng số $w \in \{0.05, 0.2, 0.5\}$.
+      \end{itemize}
+    \end{block}
+    \vspace{0.15cm}
+    \begin{exampleblock}{Hiệu quả nổi bật ($w=0.05$)}
+      \begin{itemize}
+        \item \textbf{ResNet18 + Distill} đạt RMSE \textbf{4.632} (vượt cả ResNet50 baseline $4.675$).
+        \item \textbf{MobileNetV3-L} đạt RMSE \textbf{4.703} (vượt ResNet18 baseline $4.826$).
+      \end{itemize}
+    \end{exampleblock}
+  \end{column}
+  \begin{column}{0.49\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{figures/worst_base.png}\\[0.15cm]
+    {\footnotesize\color{HUSBlue} Hình: Khắc phục các ca lỗi nặng nhất của baseline nhờ chưng cất}
+  \end{column}
+\end{columns}
+\end{frame}
+
+% ==================== PHẦN 4: KẾT QUẢ & ĐỐI SÁNH ====================
+\section{Kết quả thực nghiệm \& Đối sánh}
+
+\begin{frame}{Tổng hợp kết quả các biến thể (Median Scaling)}
+\begin{table}
+\centering
+\small
+\begin{tabular}{lcccccc}
+\toprule
+\textbf{Mô hình} & \textbf{AbsRel}$\downarrow$ & \textbf{SqRel}$\downarrow$ & \textbf{RMSE}$\downarrow$ & \textbf{RMSElog}$\downarrow$ & $\boldsymbol{\delta<1.25}\uparrow$ & $\boldsymbol{\delta<1.25^3}\uparrow$ \\
+\midrule
+\texttt{base\_r18} (3 seed) & 0.115 & 0.915 & 4.826 & 0.192 & 0.878 & 0.981 \\
+\texttt{base\_r50} & 0.108 & 0.828 & 4.675 & 0.187 & 0.887 & 0.982 \\
+\texttt{motion2\_r18} (3 seed) & 0.115 & 0.907 & 4.814 & 0.191 & 0.878 & 0.981 \\
+\texttt{distill\_r18} ($w=0.2$) & 0.116 & 0.836 & 4.674 & 0.185 & 0.873 & 0.984 \\
+\textbf{\texttt{full2\_r18\_w005}} & \textbf{0.112} & \textbf{0.824} & \textbf{4.632} & \textbf{0.183} & \textbf{0.881} & \textbf{0.984} \\
+\texttt{mobile\_full} (ONNX) & 0.116 & 0.850 & 4.703 & 0.186 & 0.871 & 0.984 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\vspace{0.2cm}
+\begin{itemize}
+  \item \textbf{Chưng cất DA-V2} cải thiện mạnh nhất sai số xa (RMSE giảm $0.194\,\text{m}$, RMSElog giảm $0.009$).
+  \item \textbf{Trọng số nhỏ $w=0.05$} giữ cân bằng tốt nhất giữa hình học tự giám sát và độ sắc nét biên của teacher.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Đối sánh với Depth Anything V2 \& SfM thưa (pycolmap)}
+\begin{columns}[T, onlytextwidth]
+  \begin{column}{0.52\textwidth}
+    \textbf{1. So với Depth Anything V2 (Scale+Shift):}
+    \vspace{0.1cm}
+    \begin{table}
+    \scriptsize
+    \begin{tabular}{lccc}
+    \toprule
+    \textbf{Mô hình} & \textbf{AbsRel}$\downarrow$ & \textbf{RMSE}$\downarrow$ & $\boldsymbol{\delta<1.25}\uparrow$ \\
+    \midrule
+    DA-V2-Large (zero-shot) & \textbf{0.094} & \textbf{4.336} & \textbf{0.913} \\
+    DA-V2-Small (zero-shot) & 0.099 & 4.494 & 0.902 \\
+    \textbf{\texttt{full2\_r18\_w005}} & \textbf{0.107} & \textbf{4.755} & \textbf{0.882} \\
+    \texttt{base\_r18} & 0.108 & 4.952 & 0.878 \\
+    \bottomrule
+    \end{tabular}
+    \end{table}
+  \end{column}
+  \begin{column}{0.46\textwidth}
+    \textbf{2. So với SfM thưa (200 ảnh KITTI):}
+    \vspace{0.1cm}
+    \begin{table}
+    \scriptsize
+    \begin{tabular}{lccc}
+    \toprule
+    \textbf{Mô hình} & \textbf{AbsRel}$\downarrow$ & \textbf{SqRel}$\downarrow$ & \textbf{RMSE}$\downarrow$ \\
+    \midrule
+    SfM (pycolmap) & \textbf{0.068} & 1.170 & \textbf{3.876} \\
+    \texttt{full2\_r18} & 0.106 & \textbf{0.770} & 4.669 \\
+    \texttt{base\_r50} & 0.095 & \textbf{0.763} & 4.593 \\
+    \bottomrule
+    \end{tabular}
+    \end{table}
+  \end{column}
+\end{columns}
+
+\vspace{0.25cm}
+\begin{block}{Nhận định so sánh}
+  \begin{itemize}
+    \item \textbf{SfM thưa:} chính xác cao nhưng chỉ có $\approx 392$ điểm/ảnh, SqRel cao ($1.170$), có thể lỗi khởi tạo.
+    \item \textbf{Học tự giám sát + Chưng cất:} bản đồ độ sâu \textbf{dày đặc mọi pixel}, thu hẹp mạnh khoảng cách với DA-V2 trong khi nhỏ gọn hơn rất nhiều.
+  \end{itemize}
+\end{block}
+\end{frame}
+
+\begin{frame}{Độ sâu tuyệt đối (mét), Tối ưu GPU \& Triển khai di động}
+\begin{columns}[T, onlytextwidth]
+  \begin{column}{0.48\textwidth}
+    \begin{block}{Khôi phục tỷ lệ mét (không cần GT)}
+      \begin{itemize}
+        \item Khớp mặt phẳng mặt đường bằng RANSAC ($h_{\text{cam}} = 1.65\,\text{m}$).
+        \item \texttt{base\_r18}: AbsRel $0.131$, RMSE $5.058$ (lệch tỷ lệ $-5.2\%$).
+        \item \texttt{base\_r50}: AbsRel $0.127$, RMSE $4.935$ (lệch $-4.9\%$).
+      \end{itemize}
+    \end{block}
+    \vspace{0.2cm}
+    \begin{exampleblock}{Xuất ONNX di động}
+      \begin{itemize}
+        \item \texttt{mobile\_full2.onnx}: chỉ \textbf{26.7 MB}.
+        \item Sẵn sàng chạy thời gian thực đo khoảng cách xe/người.
+      \end{itemize}
+    \end{exampleblock}
+  \end{column}
+  \begin{column}{0.49\textwidth}
+    \textbf{Tối ưu bước huấn luyện GPU (batch 12):}
+    \vspace{0.15cm}
+    \begin{table}
+    \scriptsize
+    \begin{tabular}{lcc}
+    \toprule
+    \textbf{Biến thể} & \textbf{ms / bước} & \textbf{Tăng tốc} \\
+    \midrule
+    Baseline (\texttt{md2.py}) & 112.9 & $\times 1.00$ \\
+    Batched warp 2 ảnh & 112.1 & $\times 1.01$ \\
+    Fused SSIM thủ công & 123.5 & $\times 0.91$ \\
+    \textbf{Both + \texttt{torch.compile}} & \textbf{79.8} & \textbf{$\times 1.42$} \\
+    \bottomrule
+    \end{tabular}
+    \end{table}
+    \vspace{0.1cm}
+    {\footnotesize Sai khác số học sau compile $< 5\times 10^{-5}$.}
+  \end{column}
+\end{columns}
+\end{frame}
+
+% ==================== PHẦN 5: KẾT LUẬN & KẾ HOẠCH ====================
+\section{Kết luận \& Kế hoạch cuối kỳ}
+
+\begin{frame}{Kết luận \& Hướng phát triển cuối kỳ}
+\begin{columns}[T, onlytextwidth]
+  \begin{column}{0.48\textwidth}
+    \begin{exampleblock}{Kết quả đạt được (Giữa kỳ)}
+      \begin{itemize}
+        \item Tái lập chuẩn Monodepth2 (3 seed).
+        \item Chưng cất DA-V2 + che vật động v2 giúp ResNet18 \textbf{vượt ResNet50 baseline}.
+        \item Đối sánh đầy đủ với DA-V2 và SfM.
+        \item Tăng tốc GPU $\times 1.42$ \& xuất ONNX $26.7\,\text{MB}$.
+      \end{itemize}
+    \end{exampleblock}
+  \end{column}
+  \begin{column}{0.48\textwidth}
+    \begin{block}{Kế hoạch giai đoạn cuối kỳ}
+      \begin{itemize}
+        \item Thu thập \& fine-tune trên \textbf{video giao thông Hà Nội} (xe máy mật độ cao).
+        \item Hiệu chỉnh tỷ lệ độ sâu mét cho camera hành trình thực tế.
+        \item Hoàn thiện ứng dụng demo cảnh báo khoảng cách thời gian thực.
+      \end{itemize}
+    \end{block}
+  \end{column}
+\end{columns}
+
+\vspace{0.35cm}
+\centering
+{\large\bfseries\color{HUSBlue} Cảm ơn Thầy và các bạn đã lắng nghe!}
+\end{frame}
+
+\end{document}

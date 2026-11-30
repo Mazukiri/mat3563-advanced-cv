@@ -1,0 +1,65 @@
+\chapter[Hạn chế, Kết luận và Kế hoạch Cuối kỳ]{Hạn chế Trung thực, Kết luận và Kế hoạch Giai đoạn Cuối kỳ}
+
+Chương cuối cùng tổng kết câu trả lời tường minh cho 5 Câu hỏi Nghiên cứu đặt ra ở Chương 1, chỉ rõ những hạn chế hiện hữu với thái độ khoa học trung thực, và xây dựng kế hoạch triển khai cụ thể có tiêu chí nghiệm thu rõ ràng cho giai đoạn cuối kỳ trên dữ liệu giao thông Hà Nội.
+
+\section{Tổng kết câu trả lời cho 5 Câu hỏi Nghiên cứu (RQ1 -- RQ5)}
+
+Bảng~\ref{tab:rq_summary} tóm lược trực tiếp các bằng chứng thực nghiệm giải đáp từng câu hỏi nghiên cứu cốt lõi xuyên suốt báo cáo.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption[Tổng hợp kết quả thực nghiệm trả lời 5 Câu hỏi Nghiên cứu]{Tổng hợp kết quả thực nghiệm trả lời 5 Câu hỏi Nghiên cứu (RQ1 -- RQ5) ở giai đoạn giữa kỳ.}
+\label{tab:rq_summary}
+\begin{tabularx}{\textwidth}{@{}p{1.2cm}p{4.1cm}Y@{}}
+\toprule
+\textbf{RQ} & \textbf{Câu hỏi nghiên cứu} & \textbf{Câu trả lời định lượng đã kiểm chứng} \\
+\midrule
+\textbf{RQ1} & Hệ thống tự cài đặt có tái lập chuẩn Monodepth2 và xác nhận các ablation không? & \textbf{Có.} \texttt{base\_r18} (3 seed) đạt $\text{AbsRel} = 0{,}115 \pm 0{,}000$, $\text{RMSE} = 4{,}826 \pm 0{,}022\text{ m}$ (khớp bài báo $0{,}115 / 4{,}863$). Bỏ auto-mask làm \texttt{SqRel} tăng $+24{,}4\%$; bỏ min-reprojection làm $\delta_1$ giảm $-1{,}1\%$. \\
+\rowcolor{RowAlt}
+\textbf{RQ2} & Che vật thể động bằng segmentation có giúp ích trên KITTI không? & \textbf{Che mù 100\% gây hại nặng} ($\text{AbsRel}: 0{,}115 \to 0{,}138$) vì mất học xe đỗ. Lọc chọn lọc 2 tiêu chí (Vòng 2: chỉ $14{,}8\%$ vật / $8{,}0\%$ px xe) chữa dứt điểm tác hại ($0{,}115 / 4{,}814\text{ m}$), nhưng trên KITTI ít xe động ($0{,}45\%$ toàn ảnh) \textbf{chưa tạo khác biệt có ý nghĩa thống kê}. \\
+\textbf{RQ3} & Chưng cất từ DA-V2-Large vào CNN gọn nhẹ mang lại lợi ích ở đâu và đánh đổi gì? & \textbf{Hiệu quả rõ rệt trên phần đuôi lỗi khó:} ở $w=0{,}2$ (3 seed) giảm \texttt{SqRel} $-8{,}6\%$ ($0{,}915 \to 0{,}836$), giảm \texttt{RMSE} xuống $4{,}674\text{ m}$, siết \textit{Scale CV} $8{,}8\% \to 7{,}4\%$, và trên top-10\% ảnh khó thắng $54/70$ ảnh ($-14{,}6\%$ AbsRel). Điểm tối ưu $w=0{,}05$ đạt $\text{AbsRel}=0{,}112$, $\text{RMSE}=4{,}632\text{ m}$ (vượt \texttt{base\_r50}); MobileNetV3-L ($6{,}7\text{M}$) đạt $\text{RMSE}=4{,}703\text{ m}$ (vượt \texttt{base\_r18}). Đánh đổi: $w$ lớn làm tăng độ lệch affine RANSAC ($-5{,}2\% \to -8{,}3\%$). \\
+\rowcolor{RowAlt}
+\textbf{RQ4} & Self-Supervised CNN đứng ở đâu so với DA-V2 zero-shot và Sparse SfM? & Dưới chuẩn 2 tham số, DA-V2-L dẫn đầu độ chính xác ($0{,}094 / 4{,}336\text{ m}$) nhưng nặng hơn $23\times\text{--}50\times$ và bất định 2 tham số. Sparse SfM (200 ảnh) đạt $\text{AbsRel}=0{,}068$ tốt nhất nhưng \texttt{SqRel} tệ nhất ($1{,}170$), rất thưa ($\approx 392$ đ/ảnh) và không tất định (lần 1 hỏng cả drive 0013). CNN tự giám sát cân bằng tốt nhất cho ứng dụng di động thời gian thực. \\
+\textbf{RQ5} & Có thể đo mét không cần GT, tăng tốc GPU và đóng gói di động không? & \textbf{Khả thi có điều kiện:} RANSAC+SVD hội tụ $697/697$ ảnh ($\text{AbsRel}=0{,}131$ ở \texttt{base\_r18}, $\text{RMSE}=5{,}00\text{ m}$ ở \texttt{w005}) với độ lệch hệ thống $-5\%\text{--}8\%$ có thể hiệu chuẩn. Trên AMD MI250, \texttt{torch.compile} tăng tốc $\times 1{,}42$ ($79{,}8\text{ ms/step}$), ngược với fused SSIM thủ công chậm đi ($\times 0{,}91$). Xuất ONNX \texttt{mobile\_full2} chỉ $25{,}5\text{ MiB}$. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Năm hạn chế trung thực và bài học khoa học rút ra}
+
+Thẳng thắn nhìn nhận các điểm chưa trọn vẹn là điều kiện tiên quyết để cải tiến đúng hướng trong giai đoạn cuối kỳ:
+\begin{enumerate}
+  \item \textbf{Chưa kiểm chứng đa seed cho điểm tối ưu $w = 0{,}05$ và MobileNetV3:} Các cấu hình \texttt{full2\_r18\_w005}, \texttt{full2\_r18\_w05}, \texttt{mobile\_full} và \texttt{mobile\_full2} hiện mới chạy 1 seed. Dù xu hướng trên cả hai giao thức Median Scaling và Scale+Shift đều hoàn toàn nhất quán, việc chạy bổ sung 2 seed cho \texttt{full2\_r18\_w005} và \texttt{mobile\_w005} là cần thiết để khẳng định chắc chắn ý nghĩa thống kê.
+  \item \textbf{Độ lệch tỷ lệ hệ thống khi khôi phục mét bằng RANSAC và độ nhạy với góc máy:} Khi mặt đường đáy ảnh bị phương tiện che kín (thường xuyên xảy ra trong tắc đường Hà Nội) hoặc camera nhìn chúc xuống như video CCTV ở Hình~\ref{fig:demo_frames}, thuật toán RANSAC mặt đường đơn thuần dễ bị nhiễu. Ngoài ra, mô hình chưng cất ở $w = 0{,}2$ mang độ lệch affine $-8{,}2\%$ so với median-GT.
+  \item \textbf{Chưa huấn luyện và đánh giá định lượng trên dữ liệu giao thông Hà Nội thực tế:} Toàn bộ kết quả định lượng hiện tại được đo trên KITTI (đường phố Đức), nơi mật độ vật chuyển động thấp ($0{,}45\%$ pixel mâu thuẫn) nên chưa bộc lộ hết giá trị của Cải tiến 1 Vòng 2.
+  \item \textbf{Bộ giải mã của bản MobileNetV3-Large chưa được tối ưu hóa riêng:} Như phát hiện ở Bảng~\ref{tab:param_breakdown}, \texttt{DepthDecoder} chiếm tới $3{,}71\text{M}/6{,}69\text{M}$ ($55{,}5\%$) tổng tham số của bản di động, đồng thời hiện chưa đo thực tế độ trễ FPS trên thiết bị smartphone vật lý (Android/iOS) sau lượng tử hóa INT8.
+  \item \textbf{Chưa triển khai được Dense MVS do giới hạn phần cứng ROCm:} Đối sánh hướng (c) mới dừng ở Sparse SfM (\texttt{pycolmap} SIFT CPU) vì COLMAP PatchMatch MVS yêu cầu GPU NVIDIA CUDA.
+\end{enumerate}
+
+\section{Kế hoạch thực nghiệm chi tiết cho Giai đoạn Cuối kỳ (Miền Hà Nội)}
+
+Với toàn bộ nền tảng mã nguồn \texttt{prep\_video.py}, \texttt{md2.py --init}, \texttt{precompute\_moving.py}, \texttt{export\_onnx.py} và \texttt{demo\_video.py} đã sẵn sàng, giai đoạn cuối kỳ sẽ tập trung vào 4 gói công việc cụ thể với tiêu chí nghiệm thu đo lường được (Bảng~\ref{tab:final_plan}).
+
+\begin{table}[htbp]
+\centering
+\small
+\caption[Lộ trình triển khai giai đoạn cuối kỳ hướng tới bài toán giao thông Hà Nội...]{Lộ trình triển khai giai đoạn cuối kỳ hướng tới bài toán giao thông Hà Nội và ứng dụng di động thời gian thực.}
+\label{tab:final_plan}
+\begin{tabularx}{\textwidth}{@{}p{1.2cm}p{3.6cm}Y p{3.5cm}@{}}
+\toprule
+\textbf{Giai đoạn} & \textbf{Hạng mục công việc} & \textbf{Phương pháp kỹ thuật cụ thể} & \textbf{Tiêu chí nghiệm thu} \\
+\midrule
+\textbf{WP1} & Thu thập \& tiền xử lý bộ video giao thông Hà Nội & Ghi $60\text{--}90\text{ phút}$ video hành trình điện thoại gắn cố định trên xe máy ($h_{\text{cam}} \approx 1{,}15\text{ m}$, góc ngang) qua phố chính, ngõ nhỏ, ngã tư đông xe máy; chạy \texttt{prep\_video.py} (10 fps, lọc đứng yên, ước lượng intrinsics theo \texttt{hfov}, chia val theo video) + đo 50--100 khung kiểm chứng có mốc khoảng cách thật bằng thước dây/laser. & $\ge 25.000$ bộ ba khung hợp lệ; 1 tập kiểm chứng có mốc mét thực tế trên đường Hà Nội. \\
+\rowcolor{RowAlt}
+\textbf{WP2} & Fine-tune thích nghi miền \& tái kiểm chứng Cải tiến 1 & Khởi tạo từ checkpoint KITTI (\texttt{md2.py --init}) trên cả ResNet18 ($w=0{,}05$, 3 seed) và MobileNetV3-Large ($w=0{,}05$); chạy lại \texttt{precompute\_moving.py} để đo tỷ lệ xe máy/ô tô động tại Hà Nội và đối chứng công bằng \texttt{base} vs \texttt{motion2} vs \texttt{full2\_w005}. & Định lượng rõ mức tăng tỷ lệ vật động trên Hà Nội so với KITTI ($0{,}45\%$) và mức cải thiện sai số khoảng cách thực tế. \\
+\textbf{WP3} & Cải tiến RANSAC chống che khuất \& hiệu chuẩn tỷ lệ & Kết hợp mặt nạ YOLO11m-seg loại bỏ xe máy/ô tô khỏi vùng mặt đường đáy ảnh \emph{trước khi} chạy RANSAC+SVD; bổ sung kiểm tra độ tin cậy inlier (giữ nguyên EMA khi mặt đường bị che kín trong kẹt xe) và hiệu chuẩn tĩnh loại bỏ độ lệch $-5\%\text{--}7\%$. & Sai số ước lượng khoảng cách mét $< 12\%$ trên dải $3\text{--}25\text{ m}$ ở các khung mốc Hà Nội, không vọt scale khi tắc đường. \\
+\rowcolor{RowAlt}
+\textbf{WP4} & Tối ưu decoder nhẹ, lượng tử hóa INT8 \& demo di động & Thay tích chập chuẩn trong \texttt{DepthDecoder} bằng depthwise-separable conv cho bản MobileNetV3, lượng tử hóa ONNX INT8 và đo thực tế tốc độ FPS + độ tiêu thụ pin qua ONNX Runtime Mobile; dựng video demo cảnh báo khoảng cách an toàn trên đường phố Hà Nội. & Mô hình ONNX $< 10\text{ MiB}$, tốc độ suy luận $\ge 15\text{--}25\text{ FPS}$ trên CPU/NPU điện thoại tầm trung. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section*{Lời kết}
+\addcontentsline{toc}{section}{Lời kết}
+Qua giai đoạn giữa kỳ của học phần MAT3563, Nhóm 7 đã hoàn tất việc xây dựng một hệ thống ước lượng độ sâu và chuyển động camera tự giám sát đầy đủ \textit{from-scratch}, tuân thủ nghiêm ngặt quy trình thực nghiệm khoa học: tái lập chuẩn baseline qua 3 seed, soi lỗi định lượng trên từng ảnh để hình thành giả thuyết, dũng cảm báo cáo và phân tích nguyên nhân gốc của các kết quả âm tính (che mù 100\% xe ở Vòng 1, fused SSIM thủ công chậm hơn, độ lệch affine RANSAC, tính không tất định của SfM), từ đó tìm ra giải pháp kết hợp hiệu quả (chưng cất bất biến tỷ lệ--dịch chuyển ở $w = 0{,}05$, bản di động MobileNetV3-Large $6{,}7\text{M}$, tăng tốc \texttt{torch.compile} $\times 1{,}42$). Toàn bộ mã nguồn, cấu hình tái lập và dữ liệu kết quả đã được công khai minh bạch tại kho GitHub của đề tài để sẵn sàng bước vào giai đoạn thích nghi miền thực địa cho giao thông Hà Nội.

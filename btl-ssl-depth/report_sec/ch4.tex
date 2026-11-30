@@ -1,0 +1,141 @@
+\chapter[Cải tiến 1: Lọc Vật thể Động]{Cải tiến 1: Hành trình Thử--Sai 2 Vòng với Vật thể Chuyển động}
+
+Xử lý vật thể chuyển động độc lập là bài toán kinh điển của học độ sâu tự giám sát từ video. Thay vì chỉ trình bày một phiên bản hoàn chỉnh đã được ``làm đẹp'', chương này tường thuật đầy đủ quá trình khoa học gồm hai vòng lặp: từ giả thuyết trực giác đầu tiên dẫn tới một \textbf{kết quả âm tính nặng}, đến việc truy tìm nguyên nhân gốc, thiết kế lại cơ chế lọc hai tiêu chí có hiệu chuẩn thống kê, và kết luận trung thực về hiệu quả thực tế trên KITTI.
+
+\section{Vòng 1: Giả thuyết che toàn bộ phương tiện/người và kết quả âm tính}
+
+\subsection{Giả thuyết và cách triển khai (\texttt{motion\_r18})}
+Từ phân tích lỗi Cụm 2 và Cụm 3 ở Chương 3, ý tưởng tự nhiên nhất là: nếu các phương tiện và người đi bộ là nguồn gây vi phạm giả định thế giới tĩnh, ta có thể dùng mô hình phân đoạn thực thể mạnh (\textbf{YOLO11m-seg}, 6 lớp COCO: \textit{person, bicycle, car, motorcycle, bus, truck}) tạo mặt nạ nhị phân $M_{\text{dyn}} \in \{0, 1\}^{H\times W}$ trên mỗi khung đích $I_t$, rồi \textbf{loại bỏ hoàn toàn các pixel thuộc mặt nạ đó} khỏi hàm mất mát photometric:
+\begin{equation}
+  \mathcal{L}_{\text{photo,masked}}^{(s)} =
+  \frac{\sum_{p \in \Omega} \bigl(1 - M_{\text{dyn}}(p)\bigr)\, e_{\text{pix}}^{(s)}(p)}
+       {\max\!\left(1,\; \sum_{p \in \Omega} \bigl(1 - M_{\text{dyn}}(p)\bigr)\right)}.
+  \label{eq:masked_photo}
+\end{equation}
+Giả thuyết kỳ vọng rằng khi loại bỏ nhiễu từ vật thể động, PoseNet sẽ ước lượng chuyển động camera sạch hơn và DepthNet sẽ không còn bị kéo sai trên thân xe.
+
+\subsection{Kết quả bất ngờ và chẩn đoán nguyên nhân gốc}
+Thực nghiệm \texttt{motion\_r18} cho ra một \textbf{kết quả âm tính mạnh ngoài dự kiến ban đầu}: thay vì cải thiện, mọi thước đo trên KITTI Eigen test đều sụp đổ rõ rệt so với baseline:
+\begin{itemize}
+  \item \texttt{AbsRel} tăng vọt từ $0{,}115$ lên \textbf{0,138 (xấu đi $+20{,}0\%$)} — thậm chí tệ hơn rất nhiều so với việc tắt auto-masking ($0{,}120$)!
+  \item \texttt{SqRel} tăng từ $0{,}915 \to \mathbf{1{,}103}$ ($+20{,}5\%$), \texttt{RMSE} tăng từ $4{,}826 \to \mathbf{5{,}027\text{ m}}$, $\delta_1$ tụt sâu từ $0{,}878 \to \mathbf{0{,}838}$ ($-4{,}0$ điểm phần trăm).
+  \item Hệ số bất ổn tỷ lệ \textit{Scale CV} xấu đi từ $8{,}8\%$ lên \textbf{10,4\%} — cao nhất trong tất cả các mô hình đã huấn luyện.
+\end{itemize}
+
+\begin{warnbox}{Chẩn đoán nguyên nhân thất bại của Vòng 1 (Parking-Car Bias)}
+Tại sao việc che 100\% lớp xe/người lại phá hỏng nặng mô hình? Kiểm tra trực tiếp trên bộ dữ liệu KITTI cho thấy: các pixel thuộc 6 lớp xe/người chiếm \textbf{5,62\% tổng diện tích ảnh huấn luyện} ($305{,}2$ triệu pixel trên 44.234 khung), nhưng \textbf{phần lớn ô tô trong KITTI là xe đỗ tĩnh ven đường}. Khi mặt nạ YOLO che mù 100\% mọi chiếc xe trong suốt 20 epoch:
+\begin{enumerate}
+  \item Mạng \textbf{không bao giờ nhận được gradient giám sát hình học trên thân ô tô} (chỉ còn lại lực kéo của \textit{smoothness loss} làm phẳng độ sâu xe hòa vào nền đường phía sau).
+  \item Khi suy luận trên tập test — nơi có rất nhiều ô tô đang đỗ hoặc di chuyển có mật độ điểm LiDAR dày đặc — mạng dự đoán sai hàng loạt hình khối và khoảng cách của chính các phương tiện đó.
+\end{enumerate}
+Nói cách khác, ngữ nghĩa ``thuộc lớp phương tiện'' (\textit{potentially moving}) \textbf{không đồng nghĩa} với trạng thái vật lý ``đang chuyển động gây mâu thuẫn hình học'' (\textit{actually moving}).
+\end{warnbox}
+
+\section{Vòng 2: Cơ chế Lọc Vật Mâu thuẫn Chọn lọc 2 Tiêu chí}
+
+Để giữ nguyên tín hiệu học quý giá trên hàng chục nghìn xe đỗ tĩnh và chỉ loại bỏ đúng những vật thể thực sự phá vỡ giả định hình học, nhóm thiết kế lại hoàn toàn cơ chế tạo mặt nạ theo quy trình hai bước dựa trên chứng cứ dữ liệu (\texttt{moving\_stats.py} và \texttt{precompute\_moving.py}).
+
+\subsection{Phân tách đối tượng và khám phá hiệu chuẩn ngưỡng (\texttt{moving\_stats.py})}
+Trên mỗi khung huấn luyện $I_t$, thay vì quyết định ở mức pixel rời rạc dễ nhiễu, mặt nạ YOLO11m-seg $M_{\text{dyn}}$ được phân tách thành từng \textbf{thành phần liên thông 8-láng giềng} (\textit{connected components}), bỏ qua các mảnh nhiễu siêu nhỏ có diện tích dưới $40\text{ pixel}$. Toàn bộ tập train/val chứa đúng \textbf{97.088 đối tượng liên thông}. Ta dùng mô hình nền \texttt{base\_r18} đã huấn luyện chạy chế độ suy luận (\textit{no-grad}) trên bộ ba khung $(I_{t-1}, I_t, I_{t+1})$ để đo hai tín hiệu vật lý bổ sung cho từng đối tượng $O_c$:
+
+\begin{enumerate}
+  \item \textbf{Tiêu chí 1 — Sai số tái dựng bất thường (bắt vật di chuyển độc lập):} Một phương tiện cắt ngang hoặc chạy ngược chiều không thể giải thích bằng chuyển động camera $T_{t\to s}$, do đó sai số \textit{min-reprojection} trung bình trên đối tượng $\bar{r}(O_c)$ sẽ cao bất thường so với nền tĩnh.
+  \begin{itemize}
+    \item \textit{Bài học hiệu chuẩn ngưỡng quan trọng:} Ở thử nghiệm đầu tiên khi so $\bar{r}(O_c)$ với \emph{trung vị của toàn bộ nền} $\text{median}(r_{\text{bg}})$, thuật toán gắn cờ nhầm tới \textbf{61\% số vật}! Nguyên nhân là phần lớn nền ảnh gồm mặt đường nhựa phẳng và bầu trời trơn vốn có sai số photometric cực nhỏ, khiến hầu hết ô tô đỗ có nhiều chi tiết (gương, kính, bánh xe) đều trông như có ``sai số cao''.
+    \item \textit{Giải pháp công bằng:} Ta lọc tập nền \textbf{có vân (\textit{textured background})} $B_{\text{tex}}$ gồm các pixel nền có độ lớn toán tử Laplacian $|\nabla^2 I_t|$ vượt phân vị 60\% của ảnh, rồi đặt ngưỡng so với phân vị 90\% của chính tập nền có vân đó:
+    \begin{equation}
+      \text{Flag}_1(O_c) \iff \bar{r}(O_c) > k_{\text{res}} \cdot Q_{0{,}90}\bigl(r[B_{\text{tex}}]\bigr), \qquad k_{\text{res}} = 1{,}0.
+      \label{eq:flag1}
+    \end{equation}
+  \end{itemize}
+
+  \item \textbf{Tiêu chí 2 — Mâu thuẫn độ sâu với Teacher đơn ảnh (bắt vật đi cùng vận tốc):} Như đã phân tích ở Chương 1, một chiếc xe chạy phía trước cùng vận tốc camera sẽ bị mạng tự giám sát đẩy ra vô cực (``lỗ đen'') mà sai số tái dựng vẫn gần bằng $0$, khiến Tiêu chí 1 hoàn toàn bỏ sót! Ngược lại, mô hình đơn ảnh DA-V2-Large không dùng chuyển động liên khung nên vẫn dự đoán chính xác hình khối chiếc xe đó ở khoảng cách gần. Do đó, trên từng khung ảnh, ta căn chỉnh disparity của \texttt{base\_r18} ($\hat{d}$) khớp với disparity của DA-V2-Large ($d_{\text{tea}}$) \emph{chỉ trên vùng nền tĩnh} $B = (\neg M_{\text{dyn}}) \cap (d_{\text{tea}} > 10^{-3})$ bằng bình phương tối thiểu tuyến tính:
+  \begin{equation}
+    (s^*, c^*) = \arg\min_{s, c} \sum_{p \in B} \bigl(s\,\hat{d}(p) + c - d_{\text{tea}}(p)\bigr)^2,
+  \end{equation}
+  rồi đo độ sai khác tỷ lệ logarit trên từng đối tượng:
+  \begin{equation}
+    \text{Flag}_2(O_c) \iff \operatorname{median}_{p \in O_c}\!\left|\ln\frac{\max(s^*\hat{d}(p)+c^*,\, 10^{-4})}{\max(d_{\text{tea}}(p),\, 10^{-4})}\right| > \tau_{\text{inc}}, \qquad \tau_{\text{inc}} = 0{,}5.
+    \label{eq:flag2}
+  \end{equation}
+  Một đối tượng chỉ bị đưa vào mặt nạ chọn lọc $M_{\text{mov}}$ (\texttt{moving\_640}) khi thỏa mãn $\text{Flag}_1(O_c) \lor \text{Flag}_2(O_c)$.
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{\begin{tikzpicture}[
+  font=\sffamily\footnotesize,
+  nodebox/.style={draw=HUSBlue, fill=HUSLight, rounded corners=3pt, minimum height=0.85cm, align=center, inner sep=5pt, line width=0.75pt},
+  crit/.style={draw=HUSWarn, fill=HUSWarnBg, rounded corners=3pt, minimum height=0.95cm, align=center, inner sep=5pt, line width=0.8pt},
+  res/.style={draw=HUSGood, fill=HUSGoodBg, rounded corners=3pt, minimum height=0.85cm, align=center, inner sep=5pt, line width=0.85pt},
+  arr/.style={-{Stealth[length=2.1mm]}, thick, color=HUSSlate}
+]
+  \node[nodebox, text width=3.1cm] (yolo) {\textbf{Mask YOLO11m-seg}\\8-connected components\\97.088 vật ($\ge 40\text{ px}$)};
+  \node[crit, above right=0.25cm and 1.1cm of yolo, text width=4.6cm] (c1) {\textbf{Tiêu chí 1 (Sai số tái dựng)}\\$\bar{r}(O_c) > Q_{0{,}90}(r[\text{nền có vân}])$\\$\Rightarrow$ \textbf{7.820 vật} (cắt ngang / ngược chiều)};
+  \node[crit, below right=0.25cm and 1.1cm of yolo, text width=4.6cm] (c2) {\textbf{Tiêu chí 2 (Mâu thuẫn DA-V2)}\\$\text{med}|\ln(\hat{d}_{\text{căn}}/d_{\text{DA-V2}})| > 0{,}5$\\$\Rightarrow$ \textbf{7.352 vật} (đi cùng tốc độ / lỗ đen)};
+  \node[res, right=1.0cm of $(c1.east)!0.5!(c2.east)$, text width=3.3cm] (out) {\textbf{Hợp logic (OR)}\\14.352 vật (14,8\%)\\Chỉ \textbf{8,0\%} px xe\\(\textbf{0,45\%} toàn ảnh)};
+
+  \draw[arr] (yolo.east) -- ++(0.45,0) |- (c1.west);
+  \draw[arr] (yolo.east) -- ++(0.45,0) |- (c2.west);
+  \draw[arr] (c1.east) -- ++(0.45,0) |- ([yshift=0.15cm]out.west);
+  \draw[arr] (c2.east) -- ++(0.45,0) |- ([yshift=-0.15cm]out.west);
+\end{tikzpicture}}
+\caption[Sơ đồ cơ chế lọc vật mâu thuẫn chọn lọc 2 tiêu chí]{Sơ đồ cơ chế lọc vật mâu thuẫn chọn lọc 2 tiêu chí (\texttt{precompute\_moving.py}) cùng số liệu thống kê thực nghiệm chính xác trên 97.088 đối tượng của tập train/val KITTI.}
+\label{fig:moving_algo}
+\end{figure}
+
+\subsection{Chứng cứ định lượng về tính bổ trợ gần trực giao của hai tiêu chí}
+Kết quả chạy toàn bộ \texttt{precompute\_moving.py} trên 44.234 khung train/val (Hình~\ref{fig:moving_algo} và Hình~\ref{fig:moving_breakdown}) mang lại một bằng chứng thực nghiệm cực kỳ thú vị:
+\begin{itemize}
+  \item Trong tổng số \textbf{97.088 đối tượng}, thuật toán giữ lại \textbf{82.736 đối tượng (85,2\%)} (chủ yếu là xe đỗ ven đường và phương tiện nhất quán hình học) và chỉ gắn cờ \textbf{14.352 đối tượng (14,78\%)}.
+  \item Phân rã giao--hợp của hai tiêu chí cho thấy \textbf{7.000 vật (7,2\%)} chỉ kích hoạt bởi Tiêu chí 1, \textbf{6.532 vật (6,7\%)} chỉ kích hoạt bởi Tiêu chí 2, và \textbf{chỉ có 820 vật (0,84\% tổng số, hay 5,7\% tập bị gắn cờ)} kích hoạt đồng thời cả hai tiêu chí! Sự \emph{gần trực giao} này khẳng định mạnh mẽ phân tích lý thuyết ở trên: hai tiêu chí thực sự bắt hai cơ chế vật lý hoàn toàn khác nhau (chuyển động độc lập có sai số warp lớn vs chuyển động đồng tốc sinh lỗ đen có sai số warp nhỏ).
+  \item Về diện tích mặt nạ, tỷ lệ pixel xe/người bị che giảm ngoạn mục từ \textbf{100\%} ($305{,}2$ triệu pixel = $5{,}62\%$ toàn ảnh) ở Vòng 1 xuống chỉ còn \textbf{8,03\%} ($24{,}5$ triệu pixel = $0{,}45\%$ toàn ảnh) ở Vòng 2.
+\end{itemize}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{fig_moving_breakdown.png}
+  \caption[Giải phẫu định lượng cơ chế lọc vật động Vòng 2]{Giải phẫu định lượng cơ chế lọc vật động Vòng 2 (từ \texttt{logs/moving\_stats\_*.json}): (a) phân bố 97.088 đối tượng YOLO-seg cho thấy tính gần trực giao của hai tiêu chí; (b) so sánh tỷ lệ pixel bị che và tác động trực tiếp lên \texttt{AbsRel} từ Vòng 1 sang Vòng 2.}
+  \label{fig:moving_breakdown}
+\end{figure}
+
+Hình~\ref{fig:masks_vis} minh họa trực quan cơ chế hoạt động của Vòng 2 so với Vòng 1 trên 4 khung cảnh huấn luyện thực tế: trên hai hàng đầu (\texttt{drive\_0005}), Vòng 1 che kín cả chiếc xe van trắng đang dừng chờ và các xe đạp đỗ bên lề, trong khi Vòng 2 \emph{mở lại hoàn toàn} các phương tiện đứng yên và chỉ che đúng người đi xe đạp đang di chuyển sát camera; trên hàng thứ 3 (\texttt{drive\_0057}), các xe chạy cắt ngang ngã tư bên trái vẫn bị che trong khi chiếc xe phía trước có hình học nhất quán được giữ lại; trên hàng cuối (\texttt{drive\_0004}), chiếc xe bạc đang vượt sát làn trái bị gắn cờ chính xác.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{masks.png}
+  \caption[So sánh trực quan giữa mặt nạ Vòng 1]{So sánh trực quan giữa mặt nạ Vòng 1 (giữa: che 100\% mọi phương tiện/người) và Vòng 2 (phải: chỉ che các đối tượng mâu thuẫn chọn lọc) trên 4 khung huấn luyện KITTI.}
+  \label{fig:masks_vis}
+\end{figure}
+
+\section{Đánh giá đa seed và kết luận khoa học trung thực cho Cải tiến 1}
+
+Bảng~\ref{tab:motion_ablation} tổng hợp đầy đủ kết quả thực nghiệm (gồm trung bình $\pm$ độ lệch chuẩn qua 3 seed) khi đánh giá Cải tiến 1 đứng độc lập và khi kết hợp thêm vào nhánh chưng cất tri thức ở Chương 5.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\caption[Đánh giá đối chứng Cải tiến 1 qua hai vòng]{Đánh giá đối chứng Cải tiến 1 qua hai vòng (KITTI Eigen test, Median Scaling, 3 seed cho các cấu hình chính).}
+\label{tab:motion_ablation}
+\setlength{\tabcolsep}{4.2pt}
+\resizebox{\textwidth}{!}{\begin{tabular}{@{}lcccccccl@{}}
+\toprule
+\textbf{Cấu hình} & \textbf{\% px xe che} & \textbf{AbsRel$\downarrow$} & \textbf{SqRel$\downarrow$} & \textbf{RMSE$\downarrow$} & \textbf{RMSE$_{\log}\downarrow$} & \textbf{$\delta_1\uparrow$} & \textbf{Scale CV} & \textbf{Kết luận} \\
+\midrule
+\texttt{base\_r18} (3 seed) & 0,0\% & 0,115 $\pm$ 0,000 & 0,915 $\pm$ 0,028 & 4,826 $\pm$ 0,022 & 0,192 $\pm$ 0,000 & 0,878 & 8,8\% & Mốc đối chiếu. \\
+\rowcolor{HUSAlertBg}
+\texttt{motion\_r18} (Vòng 1) & 100,0\% & 0,138 & 1,103 & 5,027 & 0,202 & 0,838 & 10,4\% & \textbf{Hỏng nặng (+20\% AbsRel)}. \\
+\rowcolor{RowAlt}
+\texttt{motion2\_r18} (3 seed) & 8,0\% & 0,115 $\pm$ 0,001 & 0,907 $\pm$ 0,031 & 4,814 $\pm$ 0,052 & 0,191 $\pm$ 0,002 & 0,878 & 8,9\% & Khôi phục hoàn toàn, không vượt trội rõ. \\
+\midrule
+\texttt{distill\_r18} (3 seed) & 0,0\% & 0,116 $\pm$ 0,001 & 0,836 $\pm$ 0,025 & 4,674 $\pm$ 0,045 & 0,185 $\pm$ 0,001 & 0,873 & 7,4\% & Chỉ chưng cất DA-V2 ($w=0{,}2$). \\
+\texttt{full2\_r18} (3 seed) & 8,0\% & 0,115 $\pm$ 0,001 & 0,843 $\pm$ 0,025 & 4,673 $\pm$ 0,038 & 0,185 $\pm$ 0,001 & 0,873 & 7,3\% & Vòng 2 + chưng cất $\approx$ chỉ chưng cất. \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Thay vì tô hồng kết quả, dữ liệu 3 seed cho phép chúng ta rút ra hai kết luận khoa học hoàn toàn trung thực:
+\begin{enumerate}
+  \item \textbf{Vòng 2 đã chữa dứt điểm tác hại của Vòng 1:} Toàn bộ sai số do mất học xe đỗ đã biến mất (\texttt{AbsRel} trở về $0{,}115$, \texttt{RMSE} cải thiện nhẹ $4{,}826 \to 4{,}814\text{ m}$ và \texttt{SqRel} giảm nhẹ $0{,}915 \to 0{,}907$).
+  \item \textbf{Hiệu ứng trên KITTI chưa có ý nghĩa thống kê:} Khi xét độ lệch chuẩn qua 3 seed ($\pm 0{,}031$ ở SqRel và $\pm 0{,}052$ ở RMSE), \texttt{motion2\_r18} nằm gọn trong khoảng dao động của \texttt{base\_r18}; tương tự, \texttt{full2\_r18} ($0{,}843 \pm 0{,}025$ / $4{,}673\text{ m}$) về bản chất tương đương \texttt{distill\_r18} ($0{,}836 \pm 0{,}025$ / $4{,}674\text{ m}$). Nguyên nhân vật lý nằm ngay trong thống kê ở Hình~\ref{fig:moving_breakdown}: trên bộ dữ liệu KITTI (đường phố Đức thưa xe), các pixel thực sự gây mâu thuẫn chuyển động chỉ chiếm vỏn vẹn \textbf{0,45\% tổng số pixel huấn luyện}, và phần lớn lỗi đồng tốc đã được \textit{auto-masking} của Monodepth2 lọc bớt một phần. Tuy nhiên, trên môi trường \textbf{giao thông Hà Nội} — nơi xe máy và ô tô chuyển động đan xen có thể chiếm $20\%\text{--}40\%$ diện tích khung hình — cơ chế lọc chọn lọc 2 tiêu chí đã hoàn thiện này sẽ là công cụ quan trọng cần được tái kiểm chứng ở giai đoạn cuối kỳ.
+\end{enumerate}

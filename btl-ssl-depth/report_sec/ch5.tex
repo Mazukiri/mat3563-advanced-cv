@@ -1,0 +1,170 @@
+\chapter[Cải tiến 2: Knowledge Distillation]{Cải tiến 2: Knowledge Distillation Bất biến Tỷ lệ--Dịch chuyển và Kiến trúc Di động}
+
+Nếu Cải tiến 1 tập trung vào việc làm sạch tín hiệu giám sát đa khung bằng cách loại bỏ nhiễu động, thì Cải tiến 2 giải quyết trực diện giới hạn cố hữu của \textit{photometric loss} trên vùng ít vân, tán cây tối, ánh sáng gắt và biên vật thể sắc: chúng ta kết hợp sức mạnh hình học tự giám sát từ video với tri thức ngữ nghĩa không gian giàu có của một mô hình nền tảng (\textit{foundation model}) thông qua \textbf{knowledge distillation}. Chương này trình bày thiết kế toán học của hàm mất mát bất biến tỷ lệ--dịch chuyển, kết quả kiểm chứng 3 seed, khảo sát trọng số $w$, giải phẫu phân bố lỗi trên toàn bộ 697 ảnh kiểm thử, đánh giá bản di động MobileNetV3-Large và phân tích định tính.
+
+\section{Động lực và khung Teacher--Student bất biến tỷ lệ--dịch chuyển}
+
+Mô hình nền tảng \textbf{Depth Anything V2-Large}~\cite{yang2024dav2} (xây dựng trên backbone Vision Transformer DINOv2 ViT-L/14 và đầu giải mã DPT, tổng cộng \textbf{335,3 triệu tham số}) được huấn luyện bằng dữ liệu tổng hợp độ chính xác cao kết hợp hàng chục triệu ảnh thật không nhãn theo cơ chế pseudo-label. Nhờ đó, DA-V2-Large có khả năng phân tách ranh giới phương tiện, người đi bộ, cột điện và cấu trúc cảnh vật cực kỳ sắc nét ngay cả trong điều kiện thiếu sáng hoặc ngược sáng. Tuy nhiên, DA-V2-Large tồn tại hai rào cản lớn khi triển khai thực tế:
+\begin{enumerate}
+  \item \textbf{Chi phí tính toán quá lớn:} Với $335{,}3\text{M}$ tham số và độ phân giải ViT đầu vào $1246\times 378$, mô hình không thể chạy thời gian thực trên điện thoại thông minh hay thiết bị nhúng gắn trên xe máy.
+  \item \textbf{Đầu ra chỉ mang tính tương đối affine (\textit{affine-invariant}):} Đầu ra của DA-V2 là disparity tương đối $d_{\text{tea}}$ chưa xác định cả hệ số tỷ lệ lẫn độ dịch chuyển không đổi ($a \cdot d_{\text{tea}} + b$), do đó không có tính nhất quán quỹ đạo camera giữa các khung liên tiếp và không thể khôi phục trực tiếp khoảng cách mét bằng mặt phẳng mặt đường.
+\end{enumerate}
+
+Ý tưởng cốt lõi của Cải tiến 2 là \textbf{tách biệt hoàn toàn giai đoạn huấn luyện và giai đoạn suy luận} (Hình~\ref{fig:distill_arch}): DA-V2-Large chỉ chạy \emph{đúng một lần offline} để tạo bộ cache \texttt{teacher\_640} (Chương 2), đóng vai trò ``thầy'' hướng dẫn mạng ``trò'' gọn nhẹ (ResNet18 $14{,}84\text{M}$ hoặc MobileNetV3-Large $6{,}69\text{M}$) song song với tín hiệu tự giám sát từ video. Khi triển khai thực tế, cả DA-V2-Large lẫn PoseNet đều bị loại bỏ 100\%, không phát sinh thêm dù chỉ $0{,}1\text{ ms}$ độ trễ suy luận.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{\begin{tikzpicture}[
+  font=\sffamily\footnotesize,
+  tea/.style={draw=HUSAlert, fill=HUSAlertBg, rounded corners=3pt, minimum height=0.9cm, align=center, inner sep=5pt, line width=0.8pt},
+  stu/.style={draw=HUSBlue, fill=RowHi, rounded corners=3pt, minimum height=0.9cm, align=center, inner sep=5pt, line width=0.9pt},
+  los/.style={draw=HUSTeal, fill=HUSGoodBg, rounded corners=3pt, minimum height=0.9cm, align=center, inner sep=5pt, line width=0.8pt},
+  arr/.style={-{Stealth[length=2.2mm]}, thick, color=HUSSlate}
+]
+  \node[stu, fill=HUSLight, draw=HUSSlate, text width=2.4cm] (img) {\textbf{Khung đích $I_t$}\\$640\times 192$ RGB};
+
+  \node[tea, above right=0.35cm and 0.9cm of img, text width=4.0cm] (teacher) {\textbf{Teacher: DA-V2-Large (335,3M)}\\Chạy offline 1 lần ($1246\times 378$)\\Cache \texttt{teacher\_640} (\texttt{float16})};
+  \node[stu, below right=0.35cm and 0.9cm of img, text width=4.0cm] (student) {\textbf{Student: DepthNet (14,8M / 6,7M)}\\ResNet18 hoặc MobileNetV3-Large\\Xuất disparity $d_t^{(0..3)}$};
+
+  \node[los, right=0.9cm of teacher, text width=3.9cm] (ssi) {\textbf{SSI Distillation Loss}\\$\mathcal{L}_{\text{SSI}} = \|\tilde{d}_t^{(0)} - \tilde{d}_{\text{tea}}\|_1$\\(chuẩn hóa Median + MAD)};
+  \node[los, right=0.9cm of student, text width=3.9cm, draw=HUSWarn, fill=HUSWarnBg] (ssl) {\textbf{Self-Supervised Loss}\\$\mathcal{L}_{\text{photo}} + \lambda_{\text{sm}}\mathcal{L}_{\text{smooth}}$\\(ràng buộc hình học 3 khung)};
+
+  \node[stu, below=0.7cm of $(ssi.south)!0.5!(ssl.south)$, fill=HUSBlue, text=white, text width=8.6cm] (tot)
+    {\textbf{Hàm mục tiêu kết hợp:} $\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{SSL}} + w \cdot \mathcal{L}_{\text{SSI}}$, với $w \in \{0{,}05;\; 0{,}2;\; 0{,}5\}$\\[-1pt]\scriptsize\textit{(Khi suy luận thực tế: chỉ giữ lại Student DepthNet — nhỏ hơn 23$\times$ đến 50$\times$ so với Teacher)}};
+
+  \draw[arr] (img.east) -- ++(0.35,0) |- (teacher.west);
+  \draw[arr] (img.east) -- ++(0.35,0) |- (student.west);
+  \draw[arr] (teacher) -- node[above, font=\scriptsize] {$d_{\text{tea}}$} (ssi);
+  \draw[arr] (student.east) -- ++(0.35,0) |- ([yshift=-0.18cm]ssi.west);
+  \draw[arr] (student) -- node[below, font=\scriptsize] {$d_t^{(0..3)}$} (ssl);
+  \draw[arr] (ssi.east) -- ++(0.35,0) |- ([yshift=0.15cm]tot.east);
+  \draw[arr] (ssl.south) -- (tot.north -| ssl.south);
+\end{tikzpicture}}
+\caption[Kiến trúc Teacher--Student cho Cải tiến 2]{Kiến trúc Teacher--Student cho Cải tiến 2: kết hợp đồng thời ràng buộc hình học đa khung ($\mathcal{L}_{\text{SSL}}$) và chưng cất bất biến tỷ lệ--dịch chuyển từ Depth Anything V2-Large ($\mathcal{L}_{\text{SSI}}$).}
+\label{fig:distill_arch}
+\end{figure}
+
+\section{Công thức toán học của Scale-and-Shift Invariant Disparity Loss}
+
+Do disparity đầu ra $d_t^{(0)}$ của DepthNet (chịu ràng buộc tỷ lệ tự nhiên bởi quỹ đạo PoseNet) và disparity tương đối $d_{\text{tea}}$ của DA-V2-Large nằm trên hai thang đo khác nhau về cả hệ số nhân lẫn hằng số cộng, ta \textbf{không thể} dùng trực tiếp chuẩn $L_1$ hay $L_2$ thô giữa $d_t^{(0)}$ và $d_{\text{tea}}$. Kế thừa ý tưởng của MiDaS~\cite{ranftl2020midas}, nhóm cài đặt hàm mất mát \textbf{Scale-and-Shift Invariant $L_1$ (\texttt{ssi\_loss})} chuẩn hóa từng ảnh độc lập theo trung vị (\textit{median}) và độ lệch tuyệt đối trung bình (\textit{Mean Absolute Deviation — MAD}):
+\begin{equation}
+  \mu(x) = \operatorname{median}(x), \qquad
+  s(x) = \max\!\left(\frac{1}{HW}\sum_{p} |x(p) - \mu(x)|,\; 10^{-6}\right), \qquad
+  \tilde{x}(p) = \frac{x(p) - \mu(x)}{s(x)}.
+  \label{eq:ssi_norm}
+\end{equation}
+Với mọi phép biến đổi affine dương $y = a x + b$ ($a > 0, b \in \mathbb{R}$), ta dễ dàng chứng minh:
+\begin{equation}
+  \mu(a x + b) = a\mu(x) + b, \qquad s(a x + b) = a\, s(x) \quad \Longrightarrow \quad \widetilde{a x + b} = \tilde{x}.
+\end{equation}
+Nhờ sử dụng \textit{median} và \textit{MAD} thay vì \textit{mean} và độ lệch chuẩn (\textit{std}), phép chuẩn hóa~\eqref{eq:ssi_norm} có khả năng chống chịu mạnh với các điểm ngoại lai (ví dụ vùng trời sát $0$ hoặc góc xe cực gần). Hàm mất mát chưng cất được tính trên bản đồ disparity ở độ phân giải cao nhất ($s = 0$):
+\begin{equation}
+  \mathcal{L}_{\text{SSI}}\bigl(d_t^{(0)}, d_{\text{tea}}\bigr) =
+  \frac{1}{HW} \sum_{p \in \Omega} \left|\tilde{d}_t^{(0)}(p) - \tilde{d}_{\text{tea}}(p)\right|, \qquad
+  \mathcal{L}_{\text{total}} = \mathcal{L}_{\text{SSL}} + w \cdot \mathcal{L}_{\text{SSI}}.
+  \label{eq:total_distill}
+\end{equation}
+
+Về mặt cơ chế tối ưu, $\mathcal{L}_{\text{SSL}}$ (từ phép chiếu 3 khung) giữ vai trò \textbf{neo hình học} ép bản đồ độ sâu nhất quán với chuyển động cứng của camera, trong khi $w \cdot \mathcal{L}_{\text{SSI}}$ đóng vai trò \textbf{tiền nghiệm cấu trúc dày đặc} truyền độ sắc biên phương tiện, cây cối và thứ tự xa--gần ở những vùng mà thị sai hoặc ánh sáng yếu.
+
+\section{Kết quả kiểm chứng đa seed và khảo sát trọng số $w$}
+
+Bảng~\ref{tab:main_median} và Hình~\ref{fig:ablation_delta} trình bày bức tranh định lượng hoàn chỉnh của toàn bộ 13 cấu hình tự giám sát (tổng cộng 21 run huấn luyện tính cả các seed lặp) trên chuẩn KITTI Eigen test theo giao thức Median Scaling.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\caption[Bảng tổng hợp đầy đủ 13 cấu hình trên KITTI Eigen test]{Bảng tổng hợp đầy đủ 13 cấu hình trên KITTI Eigen test (697 ảnh, Garg crop, $\le 80\text{ m}$, Median Scaling). Các cấu hình trụ cột được báo cáo trung bình $\pm$ độ lệch chuẩn qua 3 random seed.}
+\label{tab:main_median}
+\setlength{\tabcolsep}{4.2pt}
+\resizebox{\textwidth}{!}{\begin{tabular}{@{}lcccccccc@{}}
+\toprule
+\textbf{Mô hình} & \textbf{Params} & \textbf{AbsRel$\downarrow$} & \textbf{SqRel$\downarrow$} & \textbf{RMSE$\downarrow$} & \textbf{RMSE$_{\log}\downarrow$} & \textbf{$\delta_1\uparrow$} & \textbf{$\delta_2\uparrow$} & \textbf{$\delta_3\uparrow$} \\
+\midrule
+Monodepth2 (bài báo) & 14,8M & 0,115 & 0,903 & 4,863 & 0,193 & 0,877 & 0,959 & 0,981 \\
+\texttt{base\_r18} (3 seed) & 14,8M & 0,115 $\pm$ 0,000 & 0,915 $\pm$ 0,028 & 4,826 $\pm$ 0,022 & 0,192 $\pm$ 0,000 & 0,878 & 0,960 & 0,981 \\
+\texttt{noauto\_r18} & 14,8M & 0,120 & 1,138 & 5,132 & 0,197 & 0,876 & 0,957 & 0,979 \\
+\texttt{avgreproj\_r18} & 14,8M & 0,118 & 0,898 & 4,919 & 0,199 & 0,867 & 0,956 & 0,979 \\
+\texttt{base\_r50} & 34,6M & \textbf{0,108} & 0,828 & 4,675 & 0,187 & \textbf{0,887} & 0,962 & 0,982 \\
+\midrule
+\texttt{motion\_r18} (Vòng 1) & 14,8M & 0,138 & 1,103 & 5,027 & 0,202 & 0,838 & 0,947 & 0,979 \\
+\texttt{motion2\_r18} (3 seed) & 14,8M & 0,115 $\pm$ 0,001 & 0,907 $\pm$ 0,031 & 4,814 $\pm$ 0,052 & 0,191 $\pm$ 0,002 & 0,878 & 0,960 & 0,981 \\
+\midrule
+\rowcolor{RowHi}
+\texttt{distill\_r18} ($w=0{,}2$, 3 seed) & 14,8M & 0,116 $\pm$ 0,001 & 0,836 $\pm$ 0,025 & 4,674 $\pm$ 0,045 & 0,185 $\pm$ 0,001 & 0,873 & 0,963 & 0,984 \\
+\texttt{full\_r18} (V1 + $w=0{,}2$) & 14,8M & 0,115 & \textbf{0,801} & 4,680 & 0,185 & 0,870 & 0,963 & \textbf{0,985} \\
+\texttt{full2\_r18} (V2 + $w=0{,}2$, 3 seed) & 14,8M & 0,115 $\pm$ 0,001 & 0,843 $\pm$ 0,025 & 4,673 $\pm$ 0,038 & 0,185 $\pm$ 0,001 & 0,873 & 0,963 & 0,984 \\
+\rowcolor{HUSGoodBg}
+\textbf{\texttt{full2\_r18\_w005} ($w=0{,}05$)} & \textbf{14,8M} & \textbf{0,112} & 0,824 & \textbf{4,632} & \textbf{0,183} & \textbf{0,881} & \textbf{0,964} & 0,984 \\
+\texttt{full2\_r18\_w05} ($w=0{,}5$) & 14,8M & 0,116 & 0,815 & 4,694 & 0,186 & 0,869 & 0,962 & 0,984 \\
+\midrule
+\rowcolor{RowAlt}
+\texttt{mobile\_full} (MV3, V1+$w=0{,}2$) & \textbf{6,7M} & 0,116 & 0,850 & 4,703 & 0,186 & 0,871 & 0,963 & 0,984 \\
+\rowcolor{RowAlt}
+\texttt{mobile\_full2} (MV3, V2+$w=0{,}2$) & \textbf{6,7M} & 0,117 & 0,878 & 4,714 & 0,187 & 0,870 & 0,963 & 0,984 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{fig_ablation_delta.png}
+  \caption[So sánh trực quan toàn bộ các cấu hình và ablation trên ba thước đo chính]{So sánh trực quan toàn bộ các cấu hình và ablation trên ba thước đo chính (\texttt{AbsRel}, \texttt{SqRel}, \texttt{RMSE}) kèm thanh sai số 3 seed. Đường đứt dọc đánh dấu mốc baseline \texttt{base\_r18}.}
+  \label{fig:ablation_delta}
+\end{figure}
+
+Ba phát hiện khoa học nổi bật từ Bảng~\ref{tab:main_median} và Hình~\ref{fig:ablation_delta}:
+
+\begin{enumerate}
+  \item \textbf{Chưng cất ở $w = 0{,}2$ cắt giảm mạnh lỗi ngoại lai và siết chặt độ ổn định tỷ lệ:} Qua 3 seed độc lập, \texttt{distill\_r18} giảm \texttt{SqRel} từ $0{,}915 \pm 0{,}028$ xuống \textbf{0,836 $\pm$ 0,025 ($-8{,}6\%$)}, giảm \texttt{RMSE} từ $4{,}826 \pm 0{,}022$ xuống \textbf{4,674 $\pm$ 0,045 m} (tương đương hoàn toàn \texttt{base\_r50} $4{,}675\text{ m}$ dù nhẹ hơn $2{,}3\times$!), cải thiện $\text{RMSE}_{\log}$ từ $0{,}192 \to 0{,}185$, nâng $\delta_2$ ($0{,}960 \to 0{,}963$) và $\delta_3$ ($0{,}981 \to 0{,}984$). Đặc biệt, \textbf{Scale CV} (hệ số biến thiên tỷ lệ qua 697 ảnh) giảm mạnh từ $8{,}8\%$ xuống còn \textbf{7,4\%} ($-16\%$), cho thấy sự giám sát toàn cục của DA-V2 giúp thang độ sâu ổn định hơn hẳn giữa các tuyến đường khác nhau.
+  \item \textbf{Một hiệu ứng cứu vãn thú vị ở \texttt{full\_r18}:} Khi chỉ dùng mặt nạ che 100\% xe (\texttt{motion\_r18}), \texttt{AbsRel} sụp đổ lên $0{,}138$; nhưng khi thêm chưng cất DA-V2 vào chính cấu hình đó (\texttt{full\_r18}), \texttt{AbsRel} lập tức hồi phục về $0{,}115$ và \texttt{SqRel} giảm mạnh nhất xuống $0{,}801$ — vì $\mathcal{L}_{\text{SSI}}$ được tính trên toàn bộ ảnh (kể cả vùng bị che khỏi photometric loss), bù đắp hoàn toàn tín hiệu hình học cho thân xe đỗ!
+  \item \textbf{Khảo sát trọng số $w \in \{0;\; 0{,}05;\; 0{,}2;\; 0{,}5\}$ phát hiện điểm tối ưu hình chữ U tại $w = 0{,}05$:} Hình~\ref{fig:weight_sweep} giải thích rõ vì sao chọn $w$ quá lớn ($0{,}2$ hoặc $0{,}5$) lại khiến \texttt{AbsRel} và $\delta_1$ hơi nhích lên so với baseline ($0{,}116$ và $0{,}869\text{--}0{,}873$). Khi $w$ lớn, hàm $\mathcal{L}_{\text{SSI}}$ (vốn bất biến dịch chuyển) bắt đầu lấn át lực neo tỷ lệ tuyến tính của $\mathcal{L}_{\text{SSL}}$, đưa vào một độ lệch dịch chuyển affine nhẹ trên disparity làm giảm nhẹ $\delta_1$ dưới giao thức 1 tham số \textit{median scaling} và làm tăng độ lệch tỷ lệ RANSAC từ $-5{,}0\%$ lên $-8{,}2\%$ (Hình~\ref{fig:weight_sweep}b). Khi hạ trọng số xuống đúng \textbf{$w = 0{,}05$} (\texttt{full2\_r18\_w005}), hai tín hiệu đạt điểm cân bằng vàng: \textbf{cải thiện đồng thời cả 7/7 thước đo} so với baseline — $\text{AbsRel} = \mathbf{0{,}112}$, $\text{SqRel} = 0{,}824$, $\text{RMSE} = \mathbf{4{,}632\text{ m}}$ (vượt cả \texttt{base\_r50} $4{,}675\text{ m}$!), $\text{RMSE}_{\log} = \mathbf{0{,}183}$, $\delta_1 = \mathbf{0{,}881}$, $\delta_2 = \mathbf{0{,}964}$, đồng thời giữ độ lệch RANSAC chỉ $-6{,}7\%$ và Scale CV ở mức tốt $7{,}7\%$. (Lưu ý trung thực: \texttt{full2\_r18\_w005} và \texttt{w05} mới chạy 1 seed do giới hạn ngân sách GPU, nên được báo cáo là phát hiện định hướng cần kiểm chứng thêm 3 seed ở giai đoạn cuối kỳ.)
+\end{enumerate}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{fig_weight_sweep.png}
+  \caption[Khảo sát trọng số chưng cất w trên nền tảng motion2/full2]{Khảo sát trọng số chưng cất $w \in \{0;\; 0{,}05;\; 0{,}2;\; 0{,}5\}$ trên cùng nền tảng \texttt{motion2/full2}: (a) đường cong chữ U cho thấy điểm tối ưu tại $w = 0{,}05$ trên cả \texttt{AbsRel} và \texttt{RMSE}; (b) sự đánh đổi cơ bản giữa độ ổn định tỷ lệ liên khung (\textit{Scale CV} giảm từ $8{,}9\% \to 7{,}3\%$) và độ lệch tỷ lệ affine khi khôi phục mét bằng RANSAC ($-5{,}0\% \to -8{,}2\%$).}
+  \label{fig:weight_sweep}
+\end{figure}
+
+\section{Giải phẫu phân bố sai số từng ảnh trên 697 ảnh Eigen test}
+
+Một câu hỏi khoa học rất đáng suy ngẫm xuất hiện ở Bảng~\ref{tab:main_median}: \emph{Tại sao ở $w = 0{,}2$, \texttt{distill\_r18} và \texttt{full2\_r18} có trung bình \texttt{AbsRel} ($0{,}115\text{--}0{,}116$) gần như bằng hệt \texttt{base\_r18} ($0{,}115$), nhưng \texttt{SqRel} lại giảm mạnh gần $9\%$ và \texttt{RMSE} giảm tới $0{,}15\text{ m}$?} Nếu chỉ nhìn bảng trung bình toàn cục, câu trả lời sẽ bị che khuất hoàn toàn.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{fig_per_image_cdf.png}
+  \caption[Giải phẫu phân bố sai số từng ảnh trên toàn bộ 697 ảnh KITTI Eigen test]{Giải phẫu phân bố sai số từng ảnh trên toàn bộ 697 ảnh KITTI Eigen test (từ \texttt{figures/per\_image.json}): (a) biểu đồ phân tán đối chiếu \texttt{base\_r18} với \texttt{full2\_r18} cho thấy vùng cứu lỗi ngoạn mục trên top-10\% ảnh khó; (b) phân tầng \texttt{AbsRel} theo 4 nhóm độ khó giải thích chính xác bản chất đánh đổi giữa nhóm dễ và nhóm khó.}
+  \label{fig:per_image_cdf}
+\end{figure}
+
+Hình~\ref{fig:per_image_cdf} phân tích trực tiếp tệp \texttt{figures/per\_image.json} trên cả 697 ảnh test và đưa ra lời giải đáp rõ ràng đến bất ngờ:
+\begin{itemize}
+  \item \textbf{Chưng cất ``cứu nguy'' mạnh mẽ cho phần đuôi lỗi nặng (\textit{hard tail}):} Trên \textbf{top-10\% ảnh khó nhất} của baseline ($n = 70$ ảnh có $\text{AbsRel}_{\text{base}} \ge 0{,}168$), \texttt{full2\_r18} \textbf{thắng tới 54/70 ảnh (77,1\%)} và cắt giảm \texttt{AbsRel} trung bình nhóm này từ $0{,}1959$ xuống \textbf{0,1674 ($-14{,}6\%$)}! Thậm chí bản di động 6,7M \texttt{mobile\_full} còn giảm mạnh hơn xuống \textbf{0,1645 ($-16{,}0\%$)}! Trên top-5\% ảnh cực khó ($n = 35$), mức giảm đạt $-11{,}2\%$ ($0{,}2147 \to 0{,}1907$) cho \texttt{full2\_r18} và $-13{,}3\%$ ($0{,}1861$) cho \texttt{mobile\_full}.
+  \item \textbf{Cải thiện đột phá trên đúng các khung cảnh giao thông phức tạp đã soi ở Chương 3:} Ảnh phố đi bộ đông đúc \texttt{\#548} giảm mạnh từ $0{,}250 \to \mathbf{0{,}181}$ (\textbf{$-27{,}6\%$}); ảnh \texttt{\#559} giảm từ $0{,}250 \to 0{,}206$ (\texttt{mobile\_full}: $0{,}185$); ảnh xe van ngược chiều kèm hàng xe đạp \texttt{\#479} giảm từ $0{,}239 \to \mathbf{0{,}165}$ (\textbf{$-31{,}0\%$}); ảnh giao thông dày \texttt{\#687} giảm từ $0{,}226 \to \mathbf{0{,}129}$ (\textbf{$-42{,}9\%$})!
+  \item \textbf{Đánh đổi trung thực ở nhóm ảnh dễ và cụm hẻm cây tối \texttt{drive\_0086}:} Ngược lại, trên 50\% ảnh dễ nhất ($\text{AbsRel}_{\text{base}} < 0{,}108$, $n=348$, phần lớn là đường phẳng ít chướng ngại nơi phép chiếu photometric đã cực kỳ chuẩn), \texttt{full2\_r18} có \texttt{AbsRel} trung bình hơi cao hơn ($0{,}0920$ so với $0{,}0826$) do hiệu ứng dịch affine nhỏ ở $w=0{,}2$; riêng trên cụm 4 ảnh hẻm cây tối có hàng rào lưới (\texttt{\#395, \#385, \#394, \#374}), cả \texttt{full2\_r18} ($0{,}384$ ở \texttt{\#395}) lẫn \texttt{mobile\_full} ($0{,}373$) đều không tốt hơn baseline vì ngay cả teacher đơn ảnh cũng bị hàng rào mắt lưới đánh lừa khác với tia LiDAR xuyên lưới. Sự triệt tiêu giữa mức tăng nhẹ $+0{,}009$ trên nhóm dễ và mức giảm mạnh $-0{,}029$ trên nhóm khó giải thích hoàn hảo vì sao trung bình \texttt{AbsRel} giữ ở $0{,}115$ trong khi \texttt{SqRel} và \texttt{RMSE} (nhạy với nhóm khó) giảm cực mạnh!
+\end{itemize}
+
+\section{Kiến trúc di động MobileNetV3-Large và phân tích định tính}
+
+Một mục tiêu thiết thực của đề tài là đưa mô hình chạy trên thiết bị di động gắn trên xe máy. Kết hợp encoder \textbf{MobileNetV3-Large} ($6{,}69\text{M}$ tham số, nhỏ hơn ResNet18 $2{,}2\times$ và nhỏ hơn DA-V2-Large \textbf{50,1$\times$}) với chưng cất DA-V2-Large cho kết quả rất thuyết phục:
+\begin{itemize}
+  \item \texttt{mobile\_full} đạt $\text{AbsRel}=0{,}116$, $\text{SqRel}=\mathbf{0{,}850}$ ($-7{,}1\%$ so với \texttt{base\_r18}), $\text{RMSE}=\mathbf{4{,}703\text{ m}}$ ($-0{,}123\text{ m}$ so với \texttt{base\_r18}), $\text{RMSE}_{\log}=0{,}186$, $\delta_2=0{,}963$, $\delta_3=0{,}984$.
+  \item Nói cách khác, nhờ \textit{knowledge distillation}, một mạng \textbf{6,7 triệu tham số} đã vượt mặt hoàn toàn mô hình \texttt{Monodepth2 ResNet18} tiêu chuẩn ($14{,}8\text{M}$) trên các chỉ số lỗi nặng (\texttt{SqRel}, \texttt{RMSE}, $\text{RMSE}_{\log}$, $\delta_2, \delta_3$).
+\end{itemize}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{qualitative.png}
+  \caption[So sánh định tính bản đồ disparity trên 4 khung cảnh KITTI Eigen test phân...]{So sánh định tính bản đồ disparity trên 4 khung cảnh KITTI Eigen test phân bố đều theo các phân vị độ khó (p20, p50, p80, p95 của \texttt{base\_r18}: ảnh \texttt{\#241}, \texttt{\#593}, \texttt{\#226}, \texttt{\#255}). Thang màu Magma: sáng vàng = gần camera, tím đậm/đen = xa.}
+  \label{fig:qualitative}
+\end{figure}
+
+Quan sát chi tiết Hình~\ref{fig:qualitative} (từ trái sang phải: RGB, GT LiDAR thưa, \texttt{base\_r18}, \texttt{full2\_r18}, \texttt{mobile\_full} và teacher \texttt{DA-V2-L}) xác nhận bằng mắt thường các kết luận định lượng ở trên:
+\begin{itemize}
+  \item \textbf{Hàng 4 — Ảnh \texttt{\#255} (cảnh khó phân vị 95\%, xe bồn tải lớn sát làn phải và cụm xe phanh phía trước):} Trên \texttt{base\_r18}, thân chiếc xe bồn ở góc phải bị \emph{loang mờ và lõm sâu bất thường} (\texttt{AbsRel} $0{,}188$). Cả \texttt{full2\_r18} ($0{,}154$) lẫn \texttt{mobile\_full} ($0{,}145$) đều khôi phục hình khối xe bồn sắc nét, tách bạch rõ đuôi xe con ở làn giữa và xe tải bên trái, tiệm cận rõ rệt chất lượng biên của thầy DA-V2-Large.
+  \item \textbf{Hàng 3 — Ảnh \texttt{\#226} (phân vị 80\%, xe tải cam đang chạy tới và xe đỗ hai bên đường hẹp):} \texttt{full2\_r18} giảm sai số từ $0{,}149 \to 0{,}132$, cắt gọn đường viền nóc xe tải cam và thân ô tô sát góc phải không còn bị kéo vệt mờ lên tường nhà.
+  \item \textbf{Hàng 2 — Ảnh \texttt{\#593} (phân vị 50\%, đường hai chiều có xe ngược chiều và dải cây ven đường):} \texttt{full2\_r18} ($0{,}095$) và \texttt{mobile\_full} ($0{,}102$) đều vượt \texttt{base\_r18} ($0{,}108$), giữ đường biên ô tô ngược chiều tách rõ khỏi nền cây phía sau.
+  \item \textbf{Hàng 1 — Ảnh \texttt{\#241} (phân vị 20\%, đường phố quang đãng, cảnh dễ):} Đúng như phân tích phân tầng ở Hình~\ref{fig:per_image_cdf}(b), trên cảnh dễ này \texttt{base\_r18} đạt \texttt{AbsRel} $0{,}080$ nhỉnh hơn \texttt{full2\_r18} ($0{,}094$), dù về trực quan ranh giới hai ô tô đỗ và tòa nhà nền của \texttt{full2\_r18} trông gọn và sạch hơn.
+\end{itemize}

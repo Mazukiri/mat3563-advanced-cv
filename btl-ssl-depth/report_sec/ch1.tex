@@ -1,0 +1,84 @@
+\chapter[Đặt vấn đề và Câu hỏi Nghiên cứu]{Đặt vấn đề, Trực giác Hình học 3D và Câu hỏi Nghiên cứu}
+
+\section{Bản chất hình học của bài toán Monocular Depth Estimation}
+
+Khi một chiếc máy ảnh ghi lại thế giới ba chiều lên mặt phẳng cảm biến hai chiều, một lượng thông tin hình học quan trọng đã bị nén mất hoàn toàn. Xét mô hình camera lỗ kim chuẩn (\textit{pinhole camera model}) với ma trận nội tại $K \in \mathbb{R}^{3\times 3}$:
+\begin{equation}
+  K = \begin{bmatrix} f_x & 0 & c_x \\ 0 & f_y & c_y \\ 0 & 0 & 1 \end{bmatrix},
+\end{equation}
+trong đó $(f_x, f_y)$ là tiêu cự theo đơn vị pixel và $(c_x, c_y)$ là tọa độ quang tâm (\textit{principal point}). Một điểm không gian 3D có tọa độ $X = (X_c, Y_c, Z_c)^\top$ trong hệ tọa độ camera được chiếu xuống điểm ảnh $p = (u, v, 1)^\top$ thông qua phép biến đổi xạ ảnh:
+\begin{equation}
+  Z_c \begin{bmatrix} u \\ v \\ 1 \end{bmatrix} = K \begin{bmatrix} X_c \\ Y_c \\ Z_c \end{bmatrix}
+  \quad \Longleftrightarrow \quad
+  u = f_x \frac{X_c}{Z_c} + c_x, \qquad v = f_y \frac{Y_c}{Z_c} + c_y.
+  \label{eq:pinhole_proj}
+\end{equation}
+
+Phương trình~\eqref{eq:pinhole_proj} bộc lộ ngay bản chất toán học khiến \textbf{ước lượng độ sâu đơn ảnh (\textit{Monocular Depth Estimation})} trở thành một bài toán ngược thiếu ràng buộc (\textit{ill-posed inverse problem}): với bất kỳ hằng số dương $\lambda > 0$ nào, điểm không gian $\lambda X = (\lambda X_c, \lambda Y_c, \lambda Z_c)^\top$ đều chiếu xuống \emph{chính xác cùng một điểm ảnh} $(u, v)$ trên cảm biến. Mọi điểm nằm trên cùng một tia nhìn xuất phát từ tâm camera đều bất khả phân biệt nếu chỉ xét hình học xạ ảnh thuần túy của một khung ảnh đơn lẻ.
+
+Hệ quả trực tiếp là hiện tượng \textbf{bất định tỷ lệ (\textit{scale ambiguity})}: một chiếc ô tô đồ chơi đặt cách ống kính $0{,}5\text{ m}$ có thể tạo ra hình chiếu 2D giống hệt một chiếc ô tô thật cách $15\text{ m}$. Con người giải được bài toán này trong đời sống không phải nhờ một phép đo lượng giác trực tiếp, mà nhờ tích lũy \emph{tri thức tiền nghiệm thị giác} (\textit{monocular visual cues}): quy luật phối cảnh đường song song hội tụ về điểm tụ, kích thước quen thuộc của xe cộ và người đi bộ, quan hệ che khuất trước--sau (\textit{occlusion ordering}), bóng đổ tiếp xúc với mặt đường và độ mờ khí quyển ở khoảng cách xa. Mục tiêu của học sâu cho bài toán độ sâu đơn ảnh là học được ánh xạ $f_\theta: I \in [0,1]^{3\times H\times W} \mapsto \hat{D} \in \mathbb{R}_+^{H\times W}$ khai thác các tín hiệu thị giác đó cho từng pixel.
+
+\section{Động lực thực tiễn và bài toán giao thông đô thị Hà Nội}
+
+Khả năng ước lượng khoảng cách 3D dày đặc (\textit{dense depth}) từ một camera RGB đơn lẻ mang lại giá trị ứng dụng trực tiếp trong nhiều lĩnh vực: cảnh báo va chạm sớm trên camera hành trình (\textit{dashcam}) phổ thông, hỗ trợ lái xe tiên tiến (ADAS) chi phí thấp, dẫn đường cho xe hai bánh hoặc robot giao hàng đô thị. Trong bối cảnh giao thông Việt Nam — đặc biệt tại các đô thị đông đúc như Hà Nội — cách tiếp cận truyền thống dựa vào \textbf{học có giám sát (\textit{supervised learning}) với nhãn LiDAR} gặp ba rào cản mang tính cấu trúc:
+
+\begin{enumerate}
+  \item \textbf{Chi phí cảm biến và bảo trì hiệu chuẩn:} Một cảm biến LiDAR 64 tia tương đương Velodyne HDL-64E trên bộ dữ liệu KITTI có giá hàng chục nghìn USD, đòi hỏi quy trình đồng bộ thời gian (\textit{timestamp synchronization}) và hiệu chuẩn ngoại tại (\textit{extrinsic calibration}) cực kỳ khắt khe giữa LiDAR và camera. Với xe máy hoặc dashcam phổ thông, việc gắn hệ thống thu nhãn LiDAR gần như bất khả thi.
+  \item \textbf{Độ thưa của nhãn LiDAR và điểm mù ở miền gần:} Ngay cả trên bộ dữ liệu chuẩn mực như KITTI, LiDAR 64 tia sau khi chiếu lên ảnh chỉ phủ khoảng $6{,}8\%$ số pixel trong vùng đánh giá Garg crop; hơn $93\%$ pixel trên ảnh không có nhãn đo trực tiếp, đặc biệt ở nửa trên ảnh, biển báo và các vật thể hẹp.
+  \item \textbf{Chênh lệch phân bố miền (\textit{domain shift}) nghiêm trọng:} Các mô hình huấn luyện có giám sát trên KITTI (đường phố Đức rộng rãi, làn xe tách bạch, mật độ ô tô thấp, phần lớn xe đứng yên ven đường) thường suy giảm chất lượng khi đưa sang đường phố Hà Nội với đặc trưng ngõ hẹp, mật độ xe máy dày đặc, nhiều phương tiện chuyển động đan xen theo nhiều hướng và góc đặt camera thấp hơn ($1{,}0\text{--}1{,}3\text{ m}$ trên xe máy so với $1{,}65\text{ m}$ trên nóc xe KITTI).
+\end{enumerate}
+
+Trong khi đó, \textbf{video hành trình đơn ảnh không nhãn} gần như có sẵn miễn phí với khối lượng khổng lồ: chỉ cần một chiếc điện thoại thông minh gắn trên xe máy hoặc ô tô là có thể ghi lại hàng chục nghìn khung hình giao thông Hà Nội thực tế. Đây là động lực trực tiếp thúc đẩy chúng ta lựa chọn hướng tiếp cận \textbf{học tự giám sát (\textit{self-supervised learning}) từ video đơn ảnh}, nơi chính chuỗi khung hình liên tiếp đóng vai trò nguồn tín hiệu giám sát hình học.
+
+\section{Trực giác thị sai chuyển động và các giả định hình học cốt lõi}
+
+Trực giác vật lý của học tự giám sát từ video vô cùng gần gũi: khi người lái xe di chuyển về phía trước, một cột đèn hay chiếc xe ở khoảng cách gần lướt qua tầm mắt rất nhanh, còn một tòa nhà ở xa gần như đứng yên trên ảnh. Độ dịch chuyển biểu kiến trên mặt phẳng ảnh giữa hai thời điểm liên tiếp — gọi là \textbf{thị sai chuyển động (\textit{motion parallax})} — tỷ lệ nghịch với khoảng cách $Z$ tới vật thể và tỷ lệ thuận với độ dịch chuyển của camera.
+
+Chuyển trực giác này sang bài toán tối ưu hóa khả vi: nếu tại thời điểm $t$, một mạng nơ-ron dự đoán đúng bản đồ độ sâu $\hat{D}_t$ và một mạng phụ dự đoán đúng chuyển động tương đối $\hat{T}_{t\to s}$ của camera sang khung lân cận $s \in \{t-1, t+1\}$, thì khi ta chiếu ngược từng pixel của khung $I_t$ ra không gian 3D rồi chiếu lại sang ảnh $I_s$ để tái dựng ảnh $\hat{I}_{s\to t}$, ảnh tái dựng phải trùng khớp về màu sắc và cấu trúc với ảnh thật $I_t$. Nếu $\hat{D}_t$ đoán sai, phép chiếu sẽ lấy mẫu nhầm vị trí trên $I_s$, làm sai số tái dựng (\textit{photometric reprojection error}) tăng vọt và sinh ra gradient cập nhật trọng số cả hai mạng cùng lúc — hoàn toàn không cần một điểm nhãn LiDAR nào.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{\begin{tikzpicture}[
+  font=\sffamily\small,
+  box/.style={draw=HUSBlue, fill=HUSLight, rounded corners=3pt, minimum height=0.95cm, align=center, inner sep=6pt, line width=0.8pt},
+  prob/.style={draw=HUSAlert, fill=HUSAlertBg, rounded corners=3pt, align=left, inner sep=6pt, line width=0.7pt},
+  sol/.style={draw=HUSGood, fill=HUSGoodBg, rounded corners=3pt, align=left, inner sep=6pt, line width=0.7pt},
+  arr/.style={-{Stealth[length=2.4mm]}, thick, color=HUSSlate}
+]
+  \node[box, text width=3.9cm] (a1) {\textbf{Giả định 1}\\Thế giới tĩnh tuyệt đối\\(Rigid static scene)};
+  \node[box, right=0.55cm of a1, text width=3.9cm] (a2) {\textbf{Giả định 2}\\Khả kiến ở cả hai khung\\(No occlusion)};
+  \node[box, right=0.55cm of a2, text width=3.9cm] (a3) {\textbf{Giả định 3}\\Camera luôn di chuyển\\(Non-zero baseline)};
+
+  \node[prob, below=0.7cm of a1, text width=3.9cm] (p1) {\textbf{Vi phạm thực tế:}\\Xe chạy ngược chiều, cắt ngang hoặc đi cùng vận tốc tạo \textit{``lỗ đen vô cực''}.};
+  \node[prob, below=0.7cm of a2, text width=3.9cm] (p2) {\textbf{Vi phạm thực tế:}\\Cột điện, mép xe che khuất nền ở $I_{t-1}$ nhưng lộ ra ở $I_{t+1}$.};
+  \node[prob, below=0.7cm of a3, text width=3.9cm] (p3) {\textbf{Vi phạm thực tế:}\\Dừng đèn đỏ hoặc tắc đường làm thị sai bằng $0$.};
+
+  \node[sol, below=0.7cm of p1, text width=3.9cm] (s1) {\textbf{Hướng xử lý của ta:}\\Auto-masking + Cải tiến 1 (che chọn lọc) + Cải tiến 2 (distillation).};
+  \node[sol, below=0.7cm of p2, text width=3.9cm] (s2) {\textbf{Hướng xử lý của ta:}\\Per-pixel \textit{minimum reprojection} chọn khung không bị khuất.};
+  \node[sol, below=0.7cm of p3, text width=3.9cm] (s3) {\textbf{Hướng xử lý của ta:}\\Auto-masking khi train + lọc khung đứng yên trong \texttt{prep\_video.py}.};
+
+  \draw[arr] (a1) -- (p1); \draw[arr] (p1) -- (s1);
+  \draw[arr] (a2) -- (p2); \draw[arr] (p2) -- (s2);
+  \draw[arr] (a3) -- (p3); \draw[arr] (p3) -- (s3);
+\end{tikzpicture}}
+\caption[Ba giả định hình học nền tảng của học tự giám sát từ video, các chế độ sụp...]{Ba giả định hình học nền tảng của học tự giám sát từ video, các chế độ sụp đổ ngoài thực tế và hướng xử lý tương ứng được triển khai trong đề tài.}
+\label{fig:assumptions}
+\end{figure}
+
+Tuy nhiên, vẻ đẹp hình học này đứng trên ba giả định nghiêm ngặt được tóm tắt trong Hình~\ref{fig:assumptions}. Khi bất kỳ giả định nào bị phá vỡ — chẳng hạn một chiếc ô tô chạy cùng tốc độ phía trước xe camera khiến vị trí tương đối của nó hầu như không đổi qua các khung hình — phép tái dựng vẫn cho sai số gần bằng $0$ nếu mạng gán cho chiếc xe đó độ sâu $\hat{D} \to \infty$ (hiện tượng \textit{``infinite-depth black hole''} kinh điển). Toàn bộ chuỗi cải tiến và thực nghiệm đối chứng trong báo cáo này xoay quanh việc kiểm chứng cơ chế nền tảng, chẩn đoán các điểm gãy thực tế của nó và thiết kế giải pháp khắc phục có chứng cứ định lượng.
+
+\section{Hệ thống Câu hỏi Nghiên cứu và Phạm vi Giai đoạn Giữa kỳ}
+
+Thay vì dừng ở việc chạy lại một mã nguồn có sẵn hay chỉ liệt kê các con số rời rạc, nghiên cứu được tổ chức xoay quanh \textbf{5 câu hỏi nghiên cứu (Research Questions — RQ)} tường minh:
+
+\begin{keybox}{5 Câu hỏi Nghiên cứu dẫn dắt toàn bộ đề tài (RQ1 -- RQ5)}
+\begin{itemize}
+  \item \textbf{RQ1 (Kiểm chứng nền tảng from-scratch):} Hệ thống \texttt{Monodepth2} tự cài đặt hoàn toàn từ đầu có tái lập chính xác độ chính xác chuẩn của bài báo gốc trên KITTI qua nhiều random seed không, và mức đóng góp thực sự của từng thành phần (\textit{auto-masking}, \textit{min reprojection}, sức chứa \textit{backbone}) là bao nhiêu?
+  \item \textbf{RQ2 (Xử lý vật thể động):} Việc loại bỏ pixel thuộc đối tượng động khỏi \textit{photometric loss} bằng segmentation có cải thiện độ sâu không? Nếu che toàn bộ xe/người gây tác dụng ngược, liệu cơ chế lọc vật mâu thuẫn chọn lọc có giải quyết được nút thắt này trên KITTI?
+  \item \textbf{RQ3 (Knowledge distillation \& mô hình gọn nhẹ):} Việc chưng cất tri thức bất biến tỷ lệ--dịch chuyển từ một foundation model khổng lồ (\textit{Depth Anything V2-Large}, 335,3M) vào các mạng CNN gọn nhẹ (\textit{ResNet18} 14,8M và \textit{MobileNetV3-Large} 6,7M) cải thiện phân bố lỗi ở nhóm ảnh nào, trọng số $w$ nào tối ưu, và đánh đổi gì về tính ổn định tỷ lệ?
+  \item \textbf{RQ4 (Đối sánh công bằng 3 hướng tiếp cận):} Khi đặt lên cùng thước đo công bằng, \textit{Self-Supervised CNN} đứng ở đâu so với \textit{Zero-Shot Foundation Model} (DA-V2) và phương pháp hình học cổ điển \textit{Sparse SfM} (COLMAP/\texttt{pycolmap}) về độ chính xác trung bình, lỗi ngoại lai, độ phủ, tính tất định và chi phí triển khai?
+  \item \textbf{RQ5 (Khả năng triển khai thực tế):} Có thể khôi phục độ sâu theo đơn vị mét mà không cần LiDAR thông qua mặt phẳng mặt đường (\textit{RANSAC+SVD}) với độ chính xác bao nhiêu, độ lệch hệ thống đến từ đâu, và tối ưu hóa phần cứng GPU (\texttt{torch.compile}) cùng đóng gói ONNX mang lại hiệu năng ra sao?
+\end{itemize}
+\end{keybox}
+
+\textbf{Phạm vi giữa kỳ so với cuối kỳ:} Đến thời điểm báo cáo giữa kỳ (30/11/2026), toàn bộ hạ tầng huấn luyện, tiền xử lý, kiểm chứng đa seed, hai vòng cải tiến, đối sánh 3 phương pháp trên bộ chuẩn KITTI, benchmark tối ưu GPU AMD MI250, xuất mô hình di động ONNX và công cụ tiền xử lý/demo video cho miền Hà Nội đã hoàn tất 100\%. Giai đoạn cuối kỳ sẽ tập trung thu thập tập video giao thông Hà Nội thực tế, thực hiện fine-tune thích nghi miền từ checkpoint KITTI, tái kiểm chứng giả thuyết che vật động trong mật độ xe máy cao và hoàn thiện ứng dụng cảnh báo khoảng cách thời gian thực trên điện thoại.

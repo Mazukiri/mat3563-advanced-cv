@@ -1,0 +1,261 @@
+\chapter[Monodepth2 From-Scratch và Baseline]{Xây dựng Hệ thống Monodepth2 From-Scratch và Kiểm chứng Baseline}
+
+Thay vì sao chép kho mã nguồn gốc với hàng nghìn dòng cấu hình phức tạp, toàn bộ kiến trúc mạng, phép chiếu hình học khả vi, các hàm mất mát và vòng lặp huấn luyện đã được nhóm tự cài đặt gọn gàng, minh bạch từ đầu trong một tệp cốt lõi duy nhất (\texttt{code/md2.py}, 304 dòng) mà vẫn hỗ trợ đầy đủ 3 kiến trúc encoder, hai nhánh cải tiến và các cờ ablation. Chương này trình bày chi tiết từng khối xây dựng, cơ sở toán học tương ứng, các quyết định kỹ thuật huấn luyện và kết quả kiểm chứng nền tảng qua 3 random seed.
+
+\section{Kiến trúc tổng thể hệ thống Self-Supervised View Synthesis}
+
+Hệ thống huấn luyện bao gồm hai mạng nơ-ron chạy song song — \textbf{DepthNet} (dự đoán bản đồ disparity ở 4 mức phân giải từ duy nhất khung đích $I_t$) và \textbf{PoseNet} (dự đoán chuyển động cứng 6-DoF của camera giữa cặp khung liên tiếp $(I_{t-1}, I_t)$ và $(I_t, I_{t+1})$) — được kết nối bằng mô-đun hình học khả vi \textbf{Projector} như thể hiện ở Hình~\ref{fig:md2_arch}. Một lợi thế thực dụng quan trọng của thiết kế này là \textbf{PoseNet chỉ tồn tại trong giai đoạn huấn luyện}: khi triển khai suy luận, ta loại bỏ hoàn toàn PoseNet và chỉ giữ lại DepthNet nhận đầu vào duy nhất một ảnh màu RGB.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{\begin{tikzpicture}[
+  font=\sffamily\footnotesize,
+  inp/.style={draw=HUSSlate, fill=HUSLight, rounded corners=3pt, minimum height=0.8cm, align=center, inner sep=5pt, line width=0.7pt},
+  net/.style={draw=HUSBlue, fill=RowHi, rounded corners=3pt, minimum height=0.95cm, align=center, inner sep=6pt, line width=0.9pt},
+  geo/.style={draw=HUSTeal, fill=HUSGoodBg, rounded corners=3pt, minimum height=0.9cm, align=center, inner sep=6pt, line width=0.8pt},
+  los/.style={draw=HUSWarn, fill=HUSWarnBg, rounded corners=3pt, minimum height=0.85cm, align=center, inner sep=6pt, line width=0.8pt},
+  arr/.style={-{Stealth[length=2.2mm]}, thick, color=HUSSlate}
+]
+  % Input triplet
+  \node[inp, minimum width=2.4cm] (it) {\textbf{Khung đích $I_t$}\\$3\times 192\times 640$};
+  \node[inp, below=1.15cm of it, minimum width=2.4cm] (is) {\textbf{Khung nguồn}\\$I_{t-1},\; I_{t+1}$};
+
+  % Color aug note
+  \node[inp, right=0.55cm of it, fill=white, dashed, minimum width=2.0cm] (aug) {\texttt{gpu\_color\_aug}\\(chung 1 bộ\\tham số YIQ)};
+
+  % Networks
+  \node[net, right=0.6cm of aug, minimum width=2.8cm] (dnet) {\textbf{DepthNet}\\Enc (R18/R50/MV3)\\+ U-Net Decoder\\$\Rightarrow d_t^{(0..3)}$};
+  \node[net, below=0.95cm of dnet, minimum width=2.8cm] (pnet) {\textbf{PoseNet} \textit{(train only)}\\ResNet18 (6 kênh)\\+ 4 Conv $\times 0{,}01$\\$\Rightarrow T_{t\to t-1}, T_{t\to t+1}$};
+
+  % Geometry
+  \node[geo, right=0.8cm of dnet, minimum width=2.85cm] (proj) {\textbf{Projector + Warp}\\$p_s \sim K T_{t\to s} D_t K^{-1} p_t$\\\texttt{grid\_sample} (clean $I_s$)\\$\Rightarrow \hat{I}_{t-1\to t},\; \hat{I}_{t+1\to t}$};
+
+  % Losses
+  \node[los, below=0.95cm of proj, minimum width=2.85cm] (lphoto) {\textbf{Photometric Loss}\\$0{,}85\,\text{SSIM} + 0{,}15\,L_1$\\Min-Reproj + Auto-Mask\\(+ Motion Mask tùy chọn)};
+  \node[los, above=0.65cm of proj, minimum width=2.85cm] (lsmooth) {\textbf{Smoothness + Distill}\\$\mathcal{L}_{\text{smooth}}(d/\bar{d}, I_t) / 2^s$\\$+ w\cdot \mathcal{L}_{\text{SSI}}(d^{(0)}, d_{\text{DA-V2}})$};
+
+  % Arrows
+  \draw[arr] (it) -- (aug);
+  \draw[arr] (is) -| (aug);
+  \draw[arr] (aug) -- (dnet);
+  \draw[arr] (aug.south) |- (pnet.west);
+  \draw[arr] (dnet) -- node[above, font=\scriptsize] {$D_t^{(s)}$} (proj);
+  \draw[arr] (pnet.east) -- ++(0.35,0) |- ([yshift=-0.2cm]proj.west);
+  \draw[arr] (proj) -- (lphoto);
+  \draw[arr] (dnet.north) |- (lsmooth.west);
+  \draw[arr, dashed, color=HUSTeal] (is.south) -- ([yshift=-0.42cm]pnet.south -| is.south) -- node[below, font=\scriptsize] {Ảnh gốc sạch $I_t, I_s$ (không jitter màu) dùng tính loss} ([yshift=-0.42cm]pnet.south -| lphoto.south) -- (lphoto.south);
+\end{tikzpicture}}
+\caption[Sơ đồ kiến trúc hệ thống Monodepth2 cài đặt from-scratch...]{Sơ đồ kiến trúc hệ thống \texttt{Monodepth2} cài đặt \textit{from-scratch} trong \texttt{code/md2.py}. Lưu ý tách biệt rõ giữa luồng ảnh có tăng cường màu đi vào mạng và ảnh gốc sạch dùng để tính hàm mất mát tái dựng.}
+\label{fig:md2_arch}
+\end{figure}
+
+\section{Thiết kế chi tiết DepthNet đa backbone và PoseNet}
+
+\subsection{Họ Encoder đa tỷ lệ (ResNet18, ResNet50, MobileNetV3-Large)}
+Đầu vào ảnh RGB trong $[0, 1]$ được chuẩn hóa về phân bố trung tâm bằng công thức $(x - 0{,}45)/0{,}225$ (đồng bộ với chuẩn của Monodepth2). Bộ mã hóa trích xuất 5 bản đồ đặc trưng kim tự tháp tại các bước nhảy (\textit{stride}) $2, 4, 8, 16$ và $32$ tương ứng với độ phân giải $96\times 320$, $48\times 160$, $24\times 80$, $12\times 40$ và $6\times 20$:
+\begin{itemize}
+  \item \textbf{ResNet18} (\texttt{IMAGENET1K\_V1}): số kênh đặc trưng $[64, 64, 128, 256, 512]$ — mô hình chuẩn đối chiếu (\textit{baseline}) cân bằng giữa tốc độ và độ chính xác.
+  \item \textbf{ResNet50} (\texttt{IMAGENET1K\_V1}): số kênh đặc trưng $[64, 256, 512, 1024, 2048]$ — kiểm chứng giới hạn năng lực khi tăng sức chứa encoder gấp $2{,}2\times$.
+  \item \textbf{MobileNetV3-Large} (\texttt{IMAGENET1K\_V2}): sử dụng khối \textit{inverted residual} với tích chập tách chiều sâu (\textit{depthwise separable convolution}) và cơ chế chú ý Squeeze-and-Excitation. Thay vì gán cứng chỉ số tầng dễ sai lệch giữa các phiên bản \texttt{torchvision}, lớp \texttt{Encoder} tự động chạy một tensor thử $64\times 64$ lúc khởi tạo để phát hiện chính xác chỉ số tầng cuối cùng tại mỗi mức stride giảm dần, cho 5 mức kênh $[16, 24, 40, 112, 960]$.
+\end{itemize}
+
+\subsection{DepthDecoder dạng U-Net và phân tích cấu trúc tham số}
+Bộ giải mã \texttt{DepthDecoder} khôi phục dần bản đồ độ sâu từ stride $32$ về độ phân giải gốc qua 5 tầng với số kênh giải mã cố định $[256, 128, 64, 32, 16]$. Mỗi tầng gồm:
+\begin{enumerate}
+  \item Khối tích chập \texttt{up0}: \texttt{ReflectionPad2d(1)} $\to$ \texttt{Conv2d(3×3)} $\to$ \texttt{ELU} (dùng \textit{reflection padding} thay vì zero-padding để tránh hiện tượng viền tối nhân tạo dọc biên ảnh, và hàm kích hoạt mượt \texttt{ELU} giúp gradient ổn định hơn \texttt{ReLU} trong hồi quy liên tục).
+  \item Phóng đại $2\times$ bằng nội suy lân cận gần nhất (\textit{nearest-neighbor upsampling}, tránh hiện tượng ô bàn cờ \textit{checkerboard artifacts} của tích chập chuyển vị).
+  \item Ghép nối (\textit{skip connection}) với bản đồ đặc trưng cùng độ phân giải từ encoder (ở các mức $i = 4, 3, 2, 1$), sau đó đi qua khối \texttt{up1}.
+  \item Tại 4 mức phân giải cuối $s \in \{0, 1, 2, 3\}$ (tương ứng $1, 1/2, 1/4, 1/8$ kích thước gốc), một đầu ra \texttt{ReflectionPad2d(1)} $\to$ \texttt{Conv2d(3×3 → 1)} $\to$ \texttt{Sigmoid} sinh ra bản đồ disparity chuẩn hóa $\sigma^{(s)} \in (0, 1)$.
+\end{enumerate}
+
+Bảng~\ref{tab:param_breakdown} thống kê chính xác số tham số học được của từng thành phần, trích xuất trực tiếp từ các tệp trọng số \texttt{final\_weights.pt}.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption[Phân rã chính xác số lượng tham số học được]{Phân rã chính xác số lượng tham số học được (loại trừ thống kê BatchNorm) của các kiến trúc cài đặt trong \texttt{md2.py}, so sánh với các phiên bản Depth Anything V2.}
+\label{tab:param_breakdown}
+\setlength{\tabcolsep}{4.2pt}
+\resizebox{\textwidth}{!}{\begin{tabular}{@{}lrrrrrl@{}}
+\toprule
+\textbf{Kiến trúc} & \textbf{Encoder} & \textbf{Decoder} & \textbf{DepthNet} & \textbf{PoseNet} & \textbf{Tổng train} & \textbf{Nhận xét kỹ thuật} \\
+\midrule
+\texttt{ResNet18} & 11,69M & 3,15M & \textbf{14,84M} & 13,01M & 27,85M & Nhỏ hơn DA-V2-L \textbf{22,6$\times$}; ONNX 54,7 MiB. \\
+\rowcolor{RowAlt}
+\texttt{ResNet50} & 25,56M & 9,01M & \textbf{34,57M} & 13,01M & 47,58M & Tăng $2{,}33\times$ DepthNet so với R18. \\
+\texttt{MobileNetV3-L} & 2,97M & 3,71M & \textbf{6,69M} & 13,01M & 19,70M & Nhỏ hơn DA-V2-L \textbf{50,1$\times$}; ONNX 25,5 MiB. \\
+\midrule
+DA-V2-Small & \multicolumn{2}{c}{DINOv2 ViT-S/14 + DPT} & 24,8M & — & — & Zero-shot foundation model. \\
+DA-V2-Base & \multicolumn{2}{c}{DINOv2 ViT-B/14 + DPT} & 97,5M & — & — & Zero-shot foundation model. \\
+DA-V2-Large & \multicolumn{2}{c}{DINOv2 ViT-L/14 + DPT} & 335,3M & — & — & Teacher dùng offline lúc distillation. \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{insightbox}{Phát hiện kiến trúc đáng chú ý trên MobileNetV3-Large}
+Bảng~\ref{tab:param_breakdown} cho thấy một sự thật bất ngờ: khi ghép bộ mã hóa siêu nhẹ MobileNetV3-Large ($2{,}97\text{M}$ tham số) với bộ giải mã chuẩn của Monodepth2, bản thân \textbf{DepthDecoder chiếm tới $3{,}71\text{M}$ tham số ($55{,}5\%$ toàn bộ DepthNet)} — lớn hơn cả encoder do kênh đầu vào mức đáy lên tới $960$ kênh đi qua tích chập $3\times 3$ chuẩn! Đây là chỉ dấu kỹ thuật rõ ràng cho giai đoạn tối ưu cuối kỳ: thay khối tích chập chuẩn trong decoder bằng tích chập tách chiều sâu có thể tiếp tục cắt giảm kích thước bản di động xuống dưới $12\text{ MiB}$.
+\end{insightbox}
+
+\subsection{Mạng ước lượng chuyển động PoseNet}
+\texttt{PoseNet} nhận đầu vào là hai ảnh RGB liên tiếp ghép theo chiều kênh ($6 \times 192 \times 640$) theo đúng thứ tự thời gian: cặp $(I_{t-1}, I_t)$ và cặp $(I_t, I_{t+1})$. Để tận dụng trọng số tiền huấn luyện ImageNet của ResNet18 cho lớp \texttt{conv1} 6 kênh mà không làm thay đổi biên độ phân bố đầu ra tầng đầu tiên, ta nhân bản trọng số 3 kênh gốc làm đôi và chia cho $2$:
+\begin{equation}
+  W_{\text{conv1}}^{(6\text{ch})} = \frac{1}{2}\bigl[\, W_{\text{conv1}}^{(3\text{ch})},\; W_{\text{conv1}}^{(3\text{ch})} \,\bigr] \in \mathbb{R}^{64 \times 6 \times 7 \times 7}.
+\end{equation}
+Đặc trưng tầng cuối $512 \times 6 \times 20$ đi qua đầu giải mã 4 lớp tích chập ($512 \xrightarrow{1\times 1} 256 \xrightarrow{3\times 3} 256 \xrightarrow{3\times 3} 256 \xrightarrow{1\times 1} 6$ với ReLU), lấy trung bình không gian toàn cục (\textit{global average pooling}) rồi \textbf{nhân hệ số $0{,}01$} để tách thành vector trục--góc $\omega \in \mathbb{R}^3$ và vector tịnh tiến $t \in \mathbb{R}^3$. Hệ số $0{,}01$ cực kỳ cần thiết ở các bước đầu: nếu góc quay khởi tạo quá lớn, phép chiếu sẽ bắn hầu hết pixel ra ngoài biên ảnh nguồn và làm triệt tiêu gradient của mạng.
+
+\section{Cơ sở toán học của Phép chiếu khả vi và các Hàm mất mát}
+
+\subsection{Chuyển đổi Disparity sang Độ sâu và Ma trận biến đổi cứng $SE(3)$}
+Đầu ra sigmoid $\sigma \in (0, 1)$ của \texttt{DepthDecoder} được ánh xạ tuyến tính sang disparity có tỷ lệ $d_{\text{sc}}$ trong miền $[d_{\min}, d_{\max}] = [1/100,\; 1/0{,}1] = [0{,}01,\; 10]$ rồi nghịch đảo thành độ sâu:
+\begin{equation}
+  d_{\text{sc}} = \frac{1}{D_{\max}} + \left(\frac{1}{D_{\min}} - \frac{1}{D_{\max}}\right)\sigma, \qquad
+  D = \frac{1}{d_{\text{sc}}} \in [0{,}1\text{ m},\; 100{,}0\text{ m}].
+  \label{eq:disp_to_depth}
+\end{equation}
+Tham số hóa trên nghịch đảo độ sâu (\textit{disparity}) thay vì trực tiếp trên độ sâu giúp mạng phân bổ độ phân giải số học mịn hơn ở vùng gần camera và tránh bùng nổ gradient tại vùng trời xa vô cực.
+
+Từ vector trục--góc $\omega \in \mathbb{R}^3$, ta tính góc quay $\theta = \max(\|\omega\|_2, 10^{-7})$ và trục đơn vị $a = \omega / \theta = (a_x, a_y, a_z)^\top$. Ma trận quay $R \in SO(3)$ được dựng khả vi theo \textbf{công thức Rodrigues}:
+\begin{equation}
+  R(\omega) = \cos\theta \, I_3 + (1 - \cos\theta)\, a a^\top + \sin\theta \, [a]_\times, \qquad
+  [a]_\times = \begin{bmatrix} 0 & -a_z & a_y \\ a_z & 0 & -a_x \\ -a_y & a_x & 0 \end{bmatrix}.
+  \label{eq:rodrigues}
+\end{equation}
+Với cặp tiến $(I_t, I_{t+1})$, phép biến đổi camera là $T_{t\to t+1} = \mathbf{T}(t)\,\mathbf{R}(\omega)$ (tức xoay rồi tịnh tiến, \texttt{invert=False}). Với cặp lùi $(I_{t-1}, I_t)$, mạng vẫn nhận ảnh theo đúng chiều thời gian tăng dần để tận dụng tính đối xứng biểu diễn, sau đó ma trận biến đổi ngược $T_{t\to t-1}$ được tính bằng nghịch đảo hình học (\texttt{invert=True}):
+\begin{equation}
+  T_{t\to t-1} = \mathbf{R}(\omega)^\top \, \mathbf{T}(-t).
+  \label{eq:pose_invert}
+\end{equation}
+
+\subsection{Phép chiếu ngược và tái dựng ảnh khả vi (\textit{Differentiable Warping})}
+Sử dụng ma trận nội tại chuẩn hóa của KITTI trong Monodepth2 ($f_{x,\text{norm}} = 0{,}58,\ f_{y,\text{norm}} = 1{,}92,\ c_{x,\text{norm}} = c_{y,\text{norm}} = 0{,}5$, nhân với $(W, H) = (640, 192)$), với mọi tọa độ đồng nhất $\tilde{p}_t = (u, v, 1)^\top$ trên lưới ảnh đích, mô-đun \texttt{Projector} tính tọa độ tương ứng trên ảnh nguồn $I_s$:
+\begin{equation}
+  X_t = D_t(p_t)\, K^{-1} \tilde{p}_t, \qquad
+  \tilde{p}_s \sim K \, T_{t\to s} \begin{bmatrix} X_t \\ 1 \end{bmatrix}, \qquad
+  (u_s, v_s) = \left(\frac{\tilde{p}_{s,x}}{\tilde{p}_{s,z} + 10^{-7}},\; \frac{\tilde{p}_{s,y}}{\tilde{p}_{s,z} + 10^{-7}}\right).
+  \label{eq:warp_proj}
+\end{equation}
+Tọa độ $(u_s, v_s)$ được chuẩn hóa về $[-1, 1]$ để truyền vào hàm lấy mẫu song tuyến khả vi \texttt{F.grid\_sample} (với \texttt{padding\_mode="border"} và \texttt{align\_corners=True}), tạo ra ảnh tái dựng $\hat{I}_{s\to t}$ có đạo hàm mượt theo cả $D_t$ và $T_{t\to s}$. Lưu ý rằng ở cả 4 mức giải mã $s \in \{0, 1, 2, 3\}$, disparity $d^{(s)}$ luôn được \emph{phóng lên độ phân giải đầy đủ $640\times 192$} trước khi tính phép warp và sai số tái dựng (kỹ thuật \textit{full-resolution multi-scale sampling} của Monodepth2 nhằm triệt tiêu lỗi tạo lỗ trên vùng ít kết cấu).
+
+\subsection{Hàm mất mát Photometric, Minimum Reprojection, Auto-Masking và Smoothness}
+Sai số tái dựng ảnh (\textit{photometric error}) giữa hai ảnh $I_a, I_b$ kết hợp chỉ số tương đồng cấu trúc SSIM~\cite{wang2004ssim} (cửa sổ $3\times 3$ với reflection padding, $C_1 = 0{,}01^2$, $C_2 = 0{,}03^2$) và chuẩn $L_1$:
+\begin{equation}
+  \mathrm{pe}(I_a, I_b) = \frac{\alpha}{2}\bigl(1 - \mathrm{SSIM}(I_a, I_b)\bigr) + (1 - \alpha)\|I_a - I_b\|_1, \qquad \alpha = 0{,}85.
+  \label{eq:pe}
+\end{equation}
+Hai cải tiến nền tảng tạo nên sức mạnh của Monodepth2 được hiện thực hóa gọn gàng trong đúng một phép lấy cực tiểu theo từng pixel:
+\begin{enumerate}
+  \item \textbf{Per-pixel Minimum Reprojection:} Thay vì lấy trung bình $\frac{1}{2}\sum_s \mathrm{pe}(I_t, \hat{I}_{s\to t})$ — vốn bị kéo sai khi một điểm nền bị xe hoặc cột điện che khuất ở một trong hai khung nguồn — ta chỉ tính sai số theo khung \emph{nhìn thấy điểm đó rõ nhất}: $\min_{s \in \{t-1, t+1\}} \mathrm{pe}(I_t, \hat{I}_{s\to t})$.
+  \item \textbf{Auto-Masking:} Với các pixel thuộc bầu trời tĩnh, khung xe đứng yên hoặc vật thể đi cùng vận tốc với camera, hình ảnh gần như không thay đổi giữa $I_t$ và $I_s$. Nếu sai số giữa ảnh gốc chưa warp (\textit{identity error}) nhỏ hơn sai số sau khi warp, pixel đó vi phạm giả định thị sai và cần bị loại bỏ. Ta hiện thực hóa điều này trực tiếp bằng cách gộp cả hai lỗi identity (cộng thêm nhiễu Gauss rất nhỏ $\epsilon \sim \mathcal{N}(0, 10^{-5})$ để phá thế hòa ngẫu nhiên) vào cùng phép toán cực tiểu:
+  \begin{equation}
+    \begin{aligned} e_{\text{pix}}(p) = \min\Bigl\{\, &\mathrm{pe}(I_t, \hat{I}_{t-1\to t}),\; \mathrm{pe}(I_t, \hat{I}_{t+1\to t}),\\ &\mathrm{pe}(I_t, I_{t-1}) + \epsilon_1,\; \mathrm{pe}(I_t, I_{t+1}) + \epsilon_2 \,\Bigr\}. \end{aligned}
+    \label{eq:automask_min}
+  \end{equation}
+  Khi một thành phần identity thắng phép $\min$, đạo hàm của $e_{\text{pix}}(p)$ theo tham số của DepthNet và PoseNet bằng đúng $0$ — tương đương mặt nạ nhị phân tự động hoàn toàn không cần thêm siêu tham số.
+\end{enumerate}
+
+Để điều chuẩn bản đồ độ sâu trên các vùng ít vân (như mặt đường nhựa phẳng hoặc tường sáng), ta bổ sung hàm mất mát làm mượt theo cạnh ảnh (\textit{edge-aware smoothness}) trên \textbf{disparity đã chuẩn hóa trung bình} $\tilde{d}^{(s)} = d^{(s)} / (\overline{d^{(s)}} + 10^{-7})$ (kỹ thuật của Wang et al.~\cite{wang2018learning} ngăn mạng gian lận bằng cách thu nhỏ dần toàn bộ disparity về $0$):
+\begin{equation}
+  \mathcal{L}_{\text{smooth}}^{(s)} =
+  \frac{1}{|\Omega_s|} \sum_{p \in \Omega_s} \Bigl( |\partial_x \tilde{d}^{(s)}(p)|\, e^{-\|\partial_x I_t^{(s)}(p)\|_1}
+  + |\partial_y \tilde{d}^{(s)}(p)|\, e^{-\|\partial_y I_t^{(s)}(p)\|_1} \Bigr),
+  \label{eq:smooth}
+\end{equation}
+trong đó $I_t^{(s)}$ là ảnh gốc được thu nhỏ bằng \texttt{mode="area"} về đúng kích thước của $d^{(s)}$. Hàm mất mát tự giám sát tổng hợp trung bình trên 4 scale là:
+\begin{equation}
+  \mathcal{L}_{\text{SSL}} = \frac{1}{4}\sum_{s=0}^{3}\left(\mathcal{L}_{\text{photo}}^{(s)} + \frac{\lambda_{\text{sm}}}{2^s}\,\mathcal{L}_{\text{smooth}}^{(s)}\right), \qquad \lambda_{\text{sm}} = 10^{-3}.
+  \label{eq:total_ssl}
+\end{equation}
+
+\section{Chi tiết kỹ thuật huấn luyện và kỷ luật tái lập thực nghiệm}
+
+Để bảo đảm mọi so sánh trong báo cáo có độ tin cậy khoa học cao, toàn bộ các thử nghiệm đều tuân thủ cùng một bộ siêu tham số và kỷ luật kỹ thuật nhất quán (Bảng~\ref{tab:train_cfg}):
+\begin{itemize}
+  \item \textbf{Tăng cường dữ liệu trên GPU (\texttt{gpu\_color\_aug}):} Ngoài lật ngang ngẫu nhiên ($p = 0{,}5$, áp dụng đồng bộ trên cả bộ ba khung RGB, mặt nạ động và disparity của teacher), nhóm tự viết phép biến đổi màu sắc vector hóa trực tiếp trên GPU: dao động độ sáng, tương phản, độ bão hòa trong $[0{,}8; 1{,}2]$ và xoay góc sắc độ (\textit{hue}) $\theta \in [-0{,}1; 0{,}1]\cdot 2\pi$ thông qua ma trận chuyển đổi không gian màu RGB $\leftrightarrow$ YIQ. Hai quy tắc sống còn được tuân thủ: (i) \emph{cùng một bộ tham số màu} cho cả 3 khung trong cùng một mẫu, và (ii) ảnh bị jitter màu \emph{chỉ đưa vào mạng}, còn \textit{photometric loss} luôn tính trên ảnh gốc sạch để không phá vỡ nhất quán quang học.
+  \item \textbf{Mixed precision lai (\texttt{bf16} + \texttt{fp32}):} Các lớp tích chập của DepthNet và PoseNet chạy trong \texttt{torch.autocast("cuda", dtype=torch.bfloat16)} giúp tận dụng Tensor/Matrix Core trên AMD MI250; tuy nhiên ngay khi tính ma trận Rodrigues, phép chiếu ngược, \texttt{grid\_sample}, SSIM và các hàm mất mát, toàn bộ tensor được ép về \texttt{float32} nhằm giữ độ chính xác hình học tuyệt đối.
+  \item \textbf{Hạ tầng điều phối đa GPU (\texttt{run\_all.sh}):} Máy chủ tính toán trang bị 8 GCD AMD MI250 (ROCm). Script tự động theo dõi tiến độ tiền xử lý, chạy song song 8 cấu hình trên 8 GCD, có vòng lặp tự phục hồi (\textit{auto-resume} từ tệp nguyên tử \texttt{last.pt}), kiểm tra \texttt{torch.isfinite(loss)} chặn sớm sập số học, lưu snapshot mỗi 5 epoch (\texttt{epoch04, 09, 14, 19}) và tự động chấm điểm Eigen test ngay khi từng run hoàn tất.
+\end{itemize}
+
+\begin{table}[htbp]
+\centering
+\small
+\caption[Bảng cấu hình siêu tham số chuẩn thống nhất trên toàn bộ các run huấn luyện.]{Bảng cấu hình siêu tham số chuẩn thống nhất trên toàn bộ các run huấn luyện.}
+\label{tab:train_cfg}
+\begin{tabularx}{\textwidth}{@{}p{4.3cm}p{4.4cm}Y@{}}
+\toprule
+\textbf{Tham số} & \textbf{Giá trị cố định} & \textbf{Ghi chú kỹ thuật} \\
+\midrule
+Kích thước đầu vào & $640 \times 192$ (RGB) & Đúng chuẩn Monodepth2 (M), tỷ lệ $10:3$. \\
+\rowcolor{RowAlt}
+Số epoch / bước tối ưu & 20 epochs (66.200 steps) & 3.310 steps/epoch (\texttt{drop\_last=True}). \\
+Batch size / Optimizer & $B = 12$ / Adam ($\text{lr} = 10^{-4}$) & StepLR giảm $\times 0{,}1$ tại epoch 15 ($\to 10^{-5}$). \\
+\rowcolor{RowAlt}
+Precision / Phần cứng & \texttt{bf16} mạng + \texttt{fp32} hình học & 1 GCD AMD MI250 / run ($\approx 2{,}2\text{ h}$ cho R18; $\approx 2{,}7\text{ h}$ cho R50 \& MV3). \\
+Kiểm soát ngẫu nhiên & 3 seeds ($\{0, 1, 2\}$) & Áp dụng cho 4 cấu hình trụ cột: \texttt{base}, \texttt{motion2}, \texttt{distill}, \texttt{full2}. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Kiểm chứng Baseline đa seed, Ablation có kiểm soát và Động lực học hội tụ}
+
+Trước khi đề xuất bất kỳ cải tiến nào, yêu cầu bắt buộc của tư duy khoa học là chứng minh bản cài đặt \textit{from-scratch} hoạt động đúng chuẩn y văn và nhạy đúng chiều với các cơ chế cốt lõi. Bảng~\ref{tab:baseline_verify} trình bày kết quả kiểm chứng từng seed của \texttt{base\_r18}, hai thí nghiệm ablation (\texttt{noauto\_r18}, \texttt{avgreproj\_r18}) và cấu hình tăng sức chứa encoder (\texttt{base\_r50}).
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\caption[Kiểm chứng hệ thống tự cài đặt trên KITTI Eigen test]{Kiểm chứng hệ thống tự cài đặt trên KITTI Eigen test (697 ảnh, Garg crop, $\le 80\text{ m}$, giao thức Median Scaling) so với bài báo gốc Monodepth2.}
+\label{tab:baseline_verify}
+\setlength{\tabcolsep}{4.2pt}
+\resizebox{\textwidth}{!}{\begin{tabular}{@{}lcccccccc@{}}
+\toprule
+\textbf{Mô hình} & \textbf{AbsRel$\downarrow$} & \textbf{SqRel$\downarrow$} & \textbf{RMSE$\downarrow$} & \textbf{RMSE$_{\log}\downarrow$} & \textbf{$\delta_1\uparrow$} & \textbf{$\delta_2\uparrow$} & \textbf{$\delta_3\uparrow$} & \textbf{Scale CV$\downarrow$} \\
+\midrule
+Monodepth2 gốc~\cite{godard2019monodepth2} & 0,115 & 0,903 & 4,863 & 0,193 & 0,877 & 0,959 & 0,981 & — \\
+\midrule
+\texttt{base\_r18} (seed 0) & 0,115 & 0,883 & 4,801 & 0,192 & 0,876 & 0,960 & 0,981 & 8,9\% \\
+\texttt{base\_r18\_s1} (seed 1) & 0,115 & 0,935 & 4,834 & 0,192 & 0,879 & 0,960 & 0,981 & 8,9\% \\
+\texttt{base\_r18\_s2} (seed 2) & 0,115 & 0,927 & 4,843 & 0,192 & 0,878 & 0,960 & 0,981 & 8,7\% \\
+\rowcolor{RowHi}
+\textbf{\texttt{base\_r18} (TB 3 seed)} & \textbf{0,115 $\pm$ 0,000} & \textbf{0,915 $\pm$ 0,028} & \textbf{4,826 $\pm$ 0,022} & \textbf{0,192 $\pm$ 0,000} & \textbf{0,878 $\pm$ 0,001} & \textbf{0,960 $\pm$ 0,000} & \textbf{0,981 $\pm$ 0,000} & \textbf{8,8\%} \\
+\midrule
+\texttt{noauto\_r18} (bỏ auto-mask) & 0,120 & 1,138 & 5,132 & 0,197 & 0,876 & 0,957 & 0,979 & — \\
+\texttt{avgreproj\_r18} (avg reproj) & 0,118 & 0,898 & 4,919 & 0,199 & 0,867 & 0,956 & 0,979 & 9,9\% \\
+\rowcolor{RowAlt}
+\texttt{base\_r50} (ResNet50, 34,6M) & \textbf{0,108} & \textbf{0,828} & \textbf{4,675} & \textbf{0,187} & \textbf{0,887} & \textbf{0,962} & \textbf{0,982} & \textbf{8,4\%} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Bốn kết luận định lượng vững chắc rút ra từ Bảng~\ref{tab:baseline_verify} và đồ thị hội tụ ở Hình~\ref{fig:train_dynamics}:
+\begin{enumerate}
+  \item \textbf{Tái lập chuẩn xác đến chữ số thập phân thứ ba:} Trung bình 3 seed của \texttt{base\_r18} đạt $\text{AbsRel} = 0{,}115 \pm 0{,}000$, $\text{RMSE} = 4{,}826\text{ m}$ (thậm chí nhỉnh hơn nhẹ $4{,}863\text{ m}$ của bài báo gốc), $\delta_1 = 0{,}878$, $\delta_2 = 0{,}960$, $\delta_3 = 0{,}981$. Phương sai cực nhỏ qua 3 seed chứng minh tính ổn định cao của pipeline tự cài đặt.
+  \item \textbf{Auto-masking chặn đứng lỗi ngoại lai (SqRel):} Khi tắt cờ auto-mask (\texttt{noauto\_r18}), \texttt{SqRel} tăng vọt từ $0{,}915$ lên \textbf{1,138 ($+24{,}4\%$)} và \texttt{RMSE} vọt lên $5{,}132\text{ m}$. Trên Hình~\ref{fig:train_dynamics}(b), đường RMSE của \texttt{noauto\_r18} thậm chí \emph{phân kỳ tăng mạnh ở epoch 15} ($5{,}39\text{ m}$) do mạng ngày càng khoét sâu các ``lỗ đen vô cực'' trên xe đi cùng tốc độ.
+  \item \textbf{Minimum reprojection bảo vệ biên vật thể và độ sắc cục bộ:} Khi thay phép $\min$ bằng trung bình (\texttt{avgreproj\_r18}), photometric loss luôn nằm cao hơn hẳn ở Hình~\ref{fig:train_dynamics}(a) (vì luôn chịu phạt ở vùng bị che khuất), khiến $\delta_1$ tụt mạnh nhất ($0{,}878 \to 0{,}867$), $\text{RMSE}_{\log}$ tăng từ $0{,}192 \to 0{,}199$ và độ bất ổn tỷ lệ \textit{Scale CV} xấu đi lên $9{,}9\%$.
+  \item \textbf{Sức chứa encoder mang lại lợi ích rõ nhưng đắt đỏ:} Nâng encoder lên ResNet50 (\texttt{base\_r50}) cải thiện toàn diện ($\text{AbsRel} = 0{,}108$, $\text{RMSE} = 4{,}675\text{ m}$), nhưng đòi hỏi $34{,}57\text{M}$ tham số (gấp $2{,}33\times$ R18) và thời gian huấn luyện tăng $+21\%$. Câu hỏi đặt ra cho Chương 5 là liệu ta có thể đạt mức RMSE tương đương ResNet50 trên chính khung ResNet18 hay MobileNetV3 mà không tốn thêm tham số khi suy luận?
+\end{enumerate}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{fig_train_dynamics.png}
+  \caption[Động lực học huấn luyện thực tế trích từ train\_log.jsonl và các...]{Động lực học huấn luyện thực tế trích từ \texttt{train\_log.jsonl} và các checkpoint đánh giá định kỳ (epoch 5, 10, 15, 20): (a) hội tụ photometric loss ở scale 0 cho thấy tác động rõ của đợt giảm learning rate $\times 0{,}1$ tại epoch 15 và mức nền cao bất thường của \texttt{avgreproj\_r18}; (b) quỹ đạo RMSE trên Eigen test qua các epoch.}
+  \label{fig:train_dynamics}
+\end{figure}
+
+\section{Chẩn đoán các chế độ thất bại nặng nhất của Baseline}
+
+Để các cải tiến không mang tính thử mò, nhóm tính \texttt{AbsRel} riêng cho từng ảnh trong 697 ảnh Eigen test (\texttt{figures/per\_image.json}) và trực quan hóa 6 ảnh mà \texttt{base\_r18} dự đoán sai nặng nhất tại Hình~\ref{fig:worst_base}.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{worst_base.png}
+  \caption[Sáu khung cảnh mà base\_r18 đạt AbsRel xấu nhất trên tập...]{Sáu khung cảnh mà \texttt{base\_r18} đạt \texttt{AbsRel} xấu nhất trên tập KITTI Eigen test (từ trái sang phải: ảnh RGB gốc, bản đồ disparity dự đoán theo thang màu Magma, và bản đồ sai số tỷ đối tại các điểm LiDAR với thang màu Inferno $0 \to 0{,}5$).}
+  \label{fig:worst_base}
+\end{figure}
+
+Phân tích trực quan Hình~\ref{fig:worst_base} cho thấy 6 trường hợp tệ nhất không hề phân tán ngẫu nhiên mà tụ lại rõ rệt thành \textbf{3 cụm lỗi có nguyên nhân vật lý cụ thể}:
+\begin{enumerate}
+  \item \textbf{Cụm 1 — Hẻm hẹp dưới tán cây rậm và hàng rào lưới (\texttt{\#395}, \texttt{\#385}, \texttt{\#394}, đều thuộc \texttt{drive\_0086}, AbsRel $0{,}247\text{--}0{,}326$):} Bóng râm đậm kết hợp ánh sáng gắt ở cuối hẻm và kết cấu lặp dày đặc của hàng rào lưới sắt gây nhầm lẫn nghiêm trọng cho phép đối sánh photometric cục bộ; LiDAR quét xuyên qua mắt lưới trong khi mạng nhìn thấy một ``bức tường phẳng'' không rõ biên.
+  \item \textbf{Cụm 2 — Khu phố đi bộ đông đúc nhiều tác nhân chuyển động (\texttt{\#548}, \texttt{\#559}, thuộc \texttt{drive\_0071}, AbsRel $0{,}250$):} Hàng chục người đi bộ di chuyển theo nhiều hướng cắt ngang và cùng chiều làm vi phạm mạnh giả định thế giới tĩnh. Trên bản đồ sai số (cột phải), các vùng sáng vàng (sai lệch $\ge 50\%$) tập trung dày đặc ngay trên thân người đi bộ và cụm xe đạp phía trước.
+  \item \textbf{Cụm 3 — Xe chạy ngược chiều sát camera và dãy xe đỗ ken dày (\texttt{\#479}, thuộc \texttt{drive\_0106}, AbsRel $0{,}239$):} Chiếc xe van chạy ngược chiều chiếm góc trái khung hình kết hợp hàng xe đạp đỗ sát vỉa hè bên phải khiến phép warp tạo ra vùng bóng ma (\textit{ghosting}) và làm méo sâu biên thân xe.
+\end{enumerate}
+
+Chính chẩn đoán từ Hình~\ref{fig:worst_base} dẫn tới hai giả thuyết cải tiến có mục tiêu rõ ràng: \textbf{(i) Cải tiến 1 (Chương 4)} nhắm trực tiếp vào Cụm 2 và Cụm 3 bằng cách xử lý các đối tượng vi phạm giả định thế giới tĩnh trong hàm mất mát tái dựng; \textbf{(ii) Cải tiến 2 (Chương 5)} nhắm vào cả 3 cụm bằng cách truyền tri thức ngữ nghĩa và biên vật thể sắc nét từ một foundation model khổng lồ vào mạng học sinh gọn nhẹ.

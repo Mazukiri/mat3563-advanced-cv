@@ -1,0 +1,181 @@
+\chapter[Dữ liệu KITTI và Pipeline Tiền xử lý]{Khái quát Dữ liệu KITTI, Pipeline Tiền xử lý From-Scratch và Giao thức Đánh giá}
+
+Một sai lầm phổ biến trong các nghiên cứu thị giác máy tính thực nghiệm là xem bộ dữ liệu như một ``hộp đen'' đầu vào mà không phân tích cấu trúc vật lý, phân bố thống kê nhãn và các nút cổ chai I/O. Chương này mô tả chi tiết tập dữ liệu KITTI Raw và tập kiểm thử Eigen, toàn bộ pipeline tiền xử lý và tạo cache phụ trợ mà nhóm xây dựng \textit{from-scratch}, cũng như định nghĩa toán học của 7 thước đo và 3 giao thức đánh giá công bằng.
+
+\section{Tổng quan bộ dữ liệu KITTI Raw và phép chia Eigen--Zhou}
+
+Chúng ta sử dụng bộ dữ liệu \textbf{KITTI Raw Data}~\cite{geiger2013kitti}, được thu thập tại thành phố Karlsruhe (Đức) bằng một xe thử nghiệm trang bị hệ thống cảm biến đồng bộ thời gian gồm hai camera màu stereo (\texttt{image\_02} bên trái, \texttt{image\_03} bên phải, độ cao lắp đặt $h_{\text{cam}} = 1{,}65\text{ m}$ so với mặt đường), hai camera đơn sắc, một máy quét laser xoay 64 tia Velodyne HDL-64E (tần số $10\text{ Hz}$) và hệ thống định vị GPS/IMU. Dữ liệu bao phủ 5 ngày ghi hình khác nhau từ 26/09/2011 đến 03/10/2011, trải dài qua các bối cảnh khu dân cư (\textit{residential}), đô thị (\textit{city}), đường cao tốc (\textit{road}) và khuôn viên trường học (\textit{campus}).
+
+Để đảm bảo khả năng so sánh trực tiếp và công bằng với toàn bộ y văn (đặc biệt là Monodepth2~\cite{godard2019monodepth2} và SfMLearner~\cite{zhou2017unsupervised}), đề tài sử dụng chuẩn phân chia \textbf{Eigen--Zhou} (\texttt{eigen\_zhou}) cho huấn luyện/validation và \textbf{Eigen test} cho kiểm thử độc lập. Điểm quan trọng nhất của phép chia này là \textbf{tách biệt hoàn toàn theo cấp độ tuyến đường (\textit{drive-level split})}: 32 tuyến đường huấn luyện và 28 tuyến đường kiểm thử không giao nhau, loại bỏ hoàn toàn nguy cơ rò rỉ dữ liệu (\textit{scene leakage}). Ngoài ra, phép chia Zhou đã lọc sẵn các đoạn xe đứng yên kéo dài trong tập train nhằm bảo đảm sự hiện diện của thị sai chuyển động. Bảng~\ref{tab:dataset_splits} tổng hợp các thông số thực tế được kiểm kê trực tiếp từ các tệp split và dữ liệu đã xử lý của đề tài.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption[Thống kê chi tiết phép chia dữ liệu KITTI Raw sử dụng trong đề tài]{Thống kê chi tiết phép chia dữ liệu KITTI Raw sử dụng trong đề tài (kiểm kê trực tiếp từ thư mục \texttt{splits/} và dữ liệu đã tiền xử lý).}
+\label{tab:dataset_splits}
+\begin{tabularx}{\textwidth}{@{}lrr>{\raggedright\arraybackslash}p{2.45cm}Y@{}}
+\toprule
+\textbf{Tập con (\textit{Split})} & \textbf{Số mẫu} & \textbf{Số drives} & \textbf{Tỉ lệ camera} & \textbf{Đặc điểm \& phân bố theo ngày ghi hình} \\
+\midrule
+\texttt{eigen\_zhou/train} & 39.810 bộ ba & 32 & Trái: 19.956 \newline Phải: 19.854 & 23 drives (26/09), 1 (28/09), 2 (29/09), 4 (30/09), 2 (03/10). Chỉ dùng ảnh RGB liên tiếp $(I_{t-1}, I_t, I_{t+1})$, \textbf{0 nhãn LiDAR}. \\
+\rowcolor{RowAlt}
+\texttt{eigen\_zhou/val} & 4.424 bộ ba & 31 & Trái: 2.161 \newline Phải: 2.263 & Lấy từ các đoạn độc lập trong 31/32 drive huấn luyện, dùng cho kiểm tra hội tụ và sinh cache phân tích vật động. \\
+\texttt{eigen/test} & 697 ảnh đơn & 28 & Trái: 697 \newline Phải: 0 & 21 drives (26/09), 1 (28/09), 1 (29/09), 3 (30/09), 2 (03/10). Hoàn toàn tách biệt với 32 drive train; có GT LiDAR chiếu lên \texttt{image\_02}. \\
+\midrule
+\textbf{Tổng toàn bộ kho} & \textbf{84.608 khung} & \textbf{60} & \textbf{120 tệp \texttt{.npy}} & Đã tiền xử lý đầy đủ cả 2 camera về $640\times 192$ RGB \texttt{uint8}, tổng dung lượng đĩa $31{,}19\text{ GB}$. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Một chi tiết thực tế ít khi được nhắc tới nhưng rất quan trọng khi triển khai pipeline đánh giá chính xác: độ phân giải gốc của ảnh KITTI Raw \emph{không hoàn toàn đồng nhất} giữa các ngày hiệu chuẩn khác nhau. Qua kiểm kê trực tiếp trên 697 ảnh của \texttt{gt\_eigen.npz}, có tới 5 kích thước ảnh gốc khác nhau: $375\times 1242$ (522 ảnh), $370\times 1226$ (75 ảnh), $376\times 1241$ (50 ảnh), $370\times 1224$ (25 ảnh) và $374\times 1238$ (25 ảnh). Do đó, trong khi huấn luyện thống nhất ở $640\times 192$, mọi đánh giá trên Eigen test đều phải nội suy song tuyến (\textit{bilinear interpolation}) bản đồ disparity dự đoán về \emph{đúng kích thước gốc $(H_k, W_k)$ của từng ảnh $k$} trước khi đối chiếu với mặt nạ LiDAR.
+
+\section{Đặc trưng thống kê của Ground Truth LiDAR và hệ quả đo lường}
+
+Nhãn chuẩn (\textit{ground truth}) trên 697 ảnh Eigen test không có sẵn dưới dạng ảnh PNG dày đặc, mà được tái tạo trực tiếp từ đám mây điểm thô 3D của cảm biến Velodyne (\texttt{.bin}) trong script \texttt{eval\_kitti.py --export\_gt}. Với mỗi khung ảnh $k$, ta đọc ma trận hiệu chuẩn từng ngày ghi hình (\texttt{calib\_cam\_to\_cam.txt} và \texttt{calib\_velo\_to\_cam.txt}) và xây dựng phép chiếu tổng hợp:
+\begin{equation}
+  P_{\text{velo}\to\text{cam02}} = P_{\text{rect},02} \cdot
+  \begin{bmatrix} R_{\text{rect},00} & \mathbf{0} \\ \mathbf{0}^\top & 1 \end{bmatrix} \cdot
+  \begin{bmatrix} R_{\text{v2c}} & t_{\text{v2c}} \\ \mathbf{0}^\top & 1 \end{bmatrix}
+  \in \mathbb{R}^{3\times 4}.
+  \label{eq:velo_proj}
+\end{equation}
+Mọi điểm 3D $X_{\text{velo}} = (x, y, z, 1)^\top$ nằm phía trước xe ($x \ge 0$) được chiếu xuống tọa độ pixel $(u, v)$ với giá trị độ sâu $Z = x$. Khi nhiều tia LiDAR chiếu trúng cùng một tọa độ nguyên $(u, v)$ — thường xảy ra tại ranh giới che khuất giữa vật thể phía trước và nền phía sau — thuật toán sắp xếp giảm dần theo độ sâu trước khi ghi đè để \textbf{luôn giữ lại điểm gần camera nhất}, tránh hiện tượng điểm nền xuyên qua thân xe (\textit{background bleed-through}).
+
+Theo chuẩn Garg et al.~\cite{garg2016unsupervised} và Monodepth2~\cite{godard2019monodepth2}, đánh giá chỉ thực hiện trong \textbf{vùng cắt Garg crop} loại bỏ vùng bầu trời phía trên (nơi không có tia LiDAR) và dải viền hẹp hai bên:
+\begin{equation}
+  y \in \bigl[\lfloor 0{,}40810811\,H \rfloor,\; \lfloor 0{,}99189189\,H \rfloor\bigr), \qquad
+  x \in \bigl[\lfloor 0{,}03594771\,W \rfloor,\; \lfloor 0{,}96405229\,W \rfloor\bigr),
+\end{equation}
+đồng thời giới hạn khoảng cách hợp lệ trong $(10^{-3}\text{ m},\; 80{,}0\text{ m})$.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{fig_dataset_profile.png}
+  \caption[Hồ sơ thống kê thực tế của dữ liệu KITTI Eigen test]{Hồ sơ thống kê thực tế của dữ liệu KITTI Eigen test (tính trực tiếp từ \texttt{gt\_eigen.npz} trên 697 ảnh) và dung lượng các bộ cache tiền xử lý \textit{from-scratch}: (a) phân bố độ sâu của 11,82 triệu điểm LiDAR hợp lệ; (b) số điểm LiDAR hợp lệ trên mỗi ảnh và độ thưa so với diện tích Garg crop; (c) dung lượng đĩa của 4 kho cache memmap.}
+  \label{fig:dataset_profile}
+\end{figure}
+
+Hình~\ref{fig:dataset_profile} hé lộ ba đặc tính thống kê mang ý nghĩa giải thích trực tiếp cho toàn bộ kết quả thực nghiệm ở các chương sau:
+\begin{itemize}
+  \item \textbf{Độ thưa cực lớn của GT LiDAR:} Trên toàn bộ 697 ảnh test, có tổng cộng \textbf{11.817.275} điểm LiDAR hợp lệ trong Garg crop, trung bình \textbf{16.955 điểm/ảnh} (nhỏ nhất 12.895, trung vị 17.213, lớn nhất 19.026). Con số này chỉ tương ứng \textbf{6,77\%} tổng số pixel của vùng Garg crop — tức $93{,}23\%$ pixel không có nhãn kiểm chứng trực tiếp. Điều này giải thích vì sao việc đánh giá định tính trực quan trên toàn ảnh (đặc biệt tại biên vật thể cao và tán cây) luôn cần đi song hành với chỉ số định lượng.
+  \item \textbf{Phân bố độ sâu lệch phải mạnh (\textit{right-skewed}):} Độ sâu GT nhỏ nhất là $1{,}73\text{ m}$, phân vị 25\% là $8{,}22\text{ m}$, \textbf{trung vị $12{,}18\text{ m}$}, trung bình $16{,}16\text{ m}$, phân vị 75\% là $19{,}31\text{ m}$, phân vị 90\% là $31{,}63\text{ m}$ và phân vị 95\% là $42{,}12\text{ m}$. Đáng chú ý, \textbf{76,4\% toàn bộ điểm đo nằm trong vùng gần dưới $20\text{ m}$} ($38{,}0\%$ trong $[0, 10)\text{ m}$ và $38{,}4\%$ trong $[10, 20)\text{ m}$), chỉ có $17{,}8\%$ trong $[20, 40)\text{ m}$ và vỏn vẹn $5{,}8\%$ trong $[40, 80)\text{ m}$.
+  \item \textbf{Hệ quả toán học lên độ nhạy thước đo:} Do phần lớn điểm đo tập trung ở miền gần ($<20\text{ m}$), thước đo trung bình tuyến tính như \texttt{AbsRel} chịu chi phối mạnh bởi vùng mặt đường và nền gần dễ dự đoán. Ngược lại, các thước đo bậc hai như \texttt{SqRel} và \texttt{RMSE} phạt rất nặng những sai số lớn ở miền xa ($20\text{--}80\text{ m}$) và các điểm ngoại lai trên biên phương tiện. Đây chính là lý do ở Chương 5, \textit{knowledge distillation} làm giảm mạnh $\text{SqRel}$ ($-9\%$) và $\text{RMSE}$ dù $\text{AbsRel}$ trung bình gần như không đổi.
+\end{itemize}
+
+\section{Pipeline tiền xử lý và chuẩn bị dữ liệu xây dựng From-Scratch}
+
+Thay vì sử dụng bộ nạp ảnh PNG truyền thống từng ảnh một gây tắc nghẽn CPU khi huấn luyện đa mô hình trên máy chủ 8 GPU AMD MI250, toàn bộ tầng dữ liệu được thiết kế lại từ đầu thành 4 module tiền xử lý chuyên biệt, minh họa ở Hình~\ref{fig:data_pipeline} và tóm tắt chi tiết thiết kế dưới đây.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{\begin{tikzpicture}[
+  font=\sffamily\footnotesize,
+  raw/.style={draw=HUSSlate, fill=HUSLight, rounded corners=3pt, minimum width=2.8cm, minimum height=0.9cm, align=center, line width=0.7pt},
+  proc/.style={draw=HUSBlue, fill=RowHi, rounded corners=3pt, minimum width=3.1cm, minimum height=0.95cm, align=center, line width=0.8pt},
+  cache/.style={draw=HUSTeal, fill=HUSGoodBg, rounded corners=3pt, minimum width=3.2cm, minimum height=0.95cm, align=center, line width=0.8pt},
+  arr/.style={-{Stealth[length=2.2mm]}, thick, color=HUSSlate}
+]
+  \node[raw] (kitti) {\textbf{KITTI Raw PNG}\\60 drives $\times$ 2 cam\\($\approx 1242\times 375$)};
+  \node[proc, right=0.85cm of kitti] (prep) {\texttt{prep\_kitti.py}\\24 workers, \texttt{INTER\_AREA}\\kiểm tra liên tục khung};
+  \node[cache, right=0.85cm of prep] (slab) {\textbf{\texttt{kitti\_640/*.npy}}\\84.608 khung \texttt{uint8}\\31,19 GB (\texttt{mmap\_mode='r'})};
+
+  \node[proc, below=0.9cm of prep] (tea) {\texttt{precompute.py --teacher}\\DA-V2-Large ($1246\times 378$)\\4 shards GPU (\texttt{bf16/fp32})};
+  \node[cache, right=0.85cm of tea] (tcache) {\textbf{\texttt{teacher\_640/*.npy}}\\46.820 khung \texttt{float16}\\11,51 GB (chuẩn hóa $[0,1]$)};
+
+  \node[proc, below=0.8cm of tea] (msk) {\texttt{precompute.py --masks}\\YOLO11m-seg (6 lớp COCO)\\16 shards CPU, \texttt{retina\_masks}};
+  \node[cache, right=0.85cm of msk] (mcache) {\textbf{\texttt{masks\_640/*.npy}}\\46.820 khung \texttt{packbits}\\0,72 GB (nén $8\times$)};
+
+  \node[proc, below=0.8cm of msk] (mov) {\texttt{precompute\_moving.py}\\\texttt{base\_r18} + DA-V2 + Laplacian\\lọc 2 tiêu chí / vật liên thông};
+  \node[cache, right=0.85cm of mov] (mvcache) {\textbf{\texttt{moving\_640/*.npy}}\\14.352/97.088 vật gắn cờ\\0,72 GB (8,0\% px xe)};
+
+  \node[raw, left=0.85cm of mov] (hanoi) {\textbf{Video tự quay}\\(Hà Nội 30 fps)\\\texttt{prep\_video.py}};
+
+  \draw[arr] (kitti) -- (prep);
+  \draw[arr] (prep) -- (slab);
+  \draw[arr] (kitti.south) |- (tea.west);
+  \draw[arr] (tea) -- (tcache);
+  \draw[arr] (slab.south) -- ++(0,-0.35) -| ([xshift=-0.35cm]msk.west) -- (msk.west);
+  \draw[arr] (msk) -- (mcache);
+  \draw[arr] (mcache.south) -- ++(0,-0.3) -| ([xshift=0.35cm]mov.north);
+  \draw[arr] (tcache.west) -- ++(-0.25,0) |- ([yshift=0.15cm]mov.east);
+  \draw[arr] (mov) -- (mvcache);
+  \draw[arr, dashed, color=HUSTeal] (hanoi) -- ++(0,0.95) -| ([xshift=-0.5cm]prep.south);
+\end{tikzpicture}}
+\caption[Kiến trúc pipeline tiền xử lý dữ liệu và tạo cache phụ trợ được xây dựng...]{Kiến trúc pipeline tiền xử lý dữ liệu và tạo cache phụ trợ được xây dựng hoàn toàn \textit{from-scratch}, cho phép chia sẻ định dạng lưu trữ memmap thống nhất giữa KITTI và video tự quay Hà Nội.}
+\label{fig:data_pipeline}
+\end{figure}
+
+\subsection{Đóng gói memmap tốc độ cao (\texttt{prep\_kitti.py})}
+Trong giai đoạn kiểm thử ban đầu, nhóm đo được tốc độ giải mã ảnh PNG trực tiếp qua thư viện PIL chỉ đạt khoảng \textbf{10 ảnh/giây/nhân CPU} — biến tầng nạp dữ liệu thành nút cổ chai nghiêm trọng khi huấn luyện 20 epoch trên 39.810 bộ ba ảnh ($\approx 2{,}39$ triệu lượt đọc khung hình mỗi run). Để loại bỏ hoàn toàn chi phí giải mã lặp lại, script \texttt{prep\_kitti.py} thực hiện:
+\begin{itemize}
+  \item Song song hóa trên 24 tiến trình (\texttt{ProcessPoolExecutor}) với \texttt{cv2.setNumThreads(1)} nhằm tránh tranh chấp luồng OpenCV.
+  \item Kiểm tra tính liên tục tuyệt đối của chỉ số khung trong từng drive (bảo đảm $I_{i-1}, I_i, I_{i+1}$ thực sự là ba khung kề nhau theo thời gian $0,1\text{ s}$, không bị nhảy khung).
+  \item Thay đổi kích thước về chuẩn huấn luyện $640\times 192$ bằng bộ lọc \texttt{INTER\_AREA} (tối ưu chống răng cưa khi thu nhỏ ảnh) và chuyển hệ màu sang RGB \texttt{uint8}.
+  \item Ghi từng camera của mỗi drive thành một khối mảng liên tục \texttt{[N, 192, 640, 3]} qua cơ chế \texttt{open\_memmap} và ghi nguyên tử (\texttt{.tmp.npy} $\to$ \texttt{os.replace}), loại trừ khả năng hỏng tệp khi tiến trình bị ngắt.
+\end{itemize}
+Nhờ thiết kế này, trong quá trình huấn luyện, \texttt{KITTITriplets} chỉ cần mở tệp bằng \texttt{mmap\_mode="r"} và cắt trực tiếp lát mảng \texttt{a[i-1:i+2]} với độ trễ gần bằng $0$, cho phép 8 GPU chạy đồng thời 8 cấu hình mà không nghẽn I/O.
+
+\subsection{Tiền tính disparity của Teacher DA-V2-Large (\texttt{precompute.py --teacher})}
+Để thực hiện \textit{knowledge distillation} mà không phải chạy mô hình giáo viên 335,3 triệu tham số lặp đi lặp lại trong mỗi bước huấn luyện, toàn bộ 44.234 khung đích (train + val thuộc 32 drive huấn luyện) được suy luận trước đúng một lần trên 4 GCD AMD MI250 song song (tốc độ ổn định $\approx 13{,}6\text{--}14{,}3\text{ ảnh/giây/GCD}$). Ba quyết định kỹ thuật quan trọng tại bước này gồm:
+\begin{enumerate}
+  \item \textbf{Độ phân giải đầu vào tương thích kiến trúc ViT-L/14:} Ảnh gốc KITTI được nội suy bậc ba (\texttt{INTER\_CUBIC}) về $1246\times 378$ — kích thước chia hết cho kích thước patch $14$ của backbone DINOv2 đồng thời bảo toàn đúng tỷ lệ khung hình $3{,}3:1$ của KITTI — giúp teacher phát huy tối đa độ sắc biên vật thể.
+  \item \textbf{Khắc phục lỗi tràn số \texttt{NaN} của DINOv2 trên \texttt{fp16}:} Trong thử nghiệm thực tế, chạy Depth Anything V2 ở chế độ \texttt{float16} gây tràn số trong các lớp attention của DINOv2 và sinh ra toàn bộ ma trận \texttt{NaN}. Pipeline tự động kiểm tra hỗ trợ phần cứng \texttt{bf16} thật (\textit{excluding emulation}): dùng \texttt{bfloat16} (có cùng dải số mũ 8-bit như \texttt{fp32}) trên AMD MI250 hoặc GPU Ampere+, tự động lùi về \texttt{float32} trên GPU cũ hơn, và gắn kiểm tra \texttt{torch.isfinite} bắt buộc ngay sau mỗi batch.
+  \item \textbf{Nén lưu trữ tối ưu:} Disparity đầu ra được thu nhỏ về $640\times 192$ bằng nội suy vùng (\texttt{mode="area"}), chuẩn hóa mỗi ảnh về $[0, 1]$ bằng cách chia cho giá trị cực đại của chính ảnh đó (vì hàm mất mát SSI bất biến với tỷ lệ) và lưu ở định dạng \texttt{float16}, chỉ chiếm \textbf{11,51 GB} cho 46.820 khung hình.
+\end{enumerate}
+
+\subsection{Tiền tính mask phân đoạn đối tượng động (\texttt{precompute.py --masks})}
+Với Cải tiến 1 (Vòng 1), nhóm sử dụng mô hình phân đoạn thực thể \textbf{YOLO11m-seg} trên ảnh $640\times 192$ với ngưỡng tin cậy $\text{conf}=0{,}3$, chế độ mặt nạ độ phân giải cao \texttt{retina\_masks=True}, lọc đúng 6 lớp tác nhân có khả năng di chuyển trong hệ nhãn COCO: \texttt{person (0)}, \texttt{bicycle (1)}, \texttt{car (2)}, \texttt{motorcycle (3)}, \texttt{bus (5)}, \texttt{truck (7)}. Do bản dựng \texttt{torchvision} trong môi trường ROCm trên máy chủ không cung cấp toán tử NMS cho GPU, nhóm phân mảnh (\textit{sharding}) 64 cặp \texttt{(drive, cam)} thành 16 tiến trình CPU chạy song song (4 luồng/tiến trình, $\approx 1{,}6\text{--}2{,}4\text{ ảnh/s/shard}$).
+
+Mặt nạ nhị phân \texttt{[192, 640]} được nén theo trục ngang bằng \texttt{np.packbits} thành mảng \texttt{[N, 192, 80] uint8}, giúp \textbf{giảm chính xác 8 lần dung lượng lưu trữ} từ $5{,}75\text{ GB}$ xuống chỉ còn \textbf{0,72 GB} và tiết kiệm đáng kể băng thông RAM khi đọc trong quá trình huấn luyện. Toàn bộ quy trình sinh mask chọn lọc Vòng 2 (\texttt{moving\_640}, cũng $0{,}72\text{ GB}$) sẽ được phân tích sâu ở Chương 4.
+
+\subsection{Pipeline chuẩn bị dữ liệu video thực tế cho miền Hà Nội (\texttt{prep\_video.py})}
+Nhằm bảo đảm hệ thống huấn luyện sẵn sàng chuyển tiếp ngay sang dữ liệu giao thông Hà Nội ở giai đoạn cuối kỳ mà không cần sửa bất kỳ dòng mã huấn luyện nào, script \texttt{prep\_video.py} được thiết kế để chuyển đổi mọi tệp video MP4 tự quay sang đúng định dạng \texttt{kitti\_640} và tệp split tương thích với \texttt{md2.py}:
+\begin{itemize}
+  \item \textbf{Hạ tần số lấy mẫu ($30 \to 10\text{ fps}$):} Ở 30 fps, quãng đường xe di chuyển giữa hai khung kề nhau quá ngắn khiến thị sai yếu và nhiễu hóa gradient; lấy mẫu ở 10 fps tương đồng với tần số chuẩn của KITTI.
+  \item \textbf{Cắt tỷ lệ $10:3$ thiên đáy (\texttt{y0 = 0.6*(h-th)}):} Video điện thoại 16:9 được cắt giữ dải giữa--dưới để tập trung vào mặt đường, phương tiện và vỉa hè thay vì bầu trời trống, rồi resize bằng \texttt{INTER\_AREA} về $640\times 192$.
+  \item \textbf{Lọc tự động đoạn đứng yên:} Với mỗi khung $j$, tính sai khác độ sáng trung bình liên tiếp $\Delta_j = \text{mean}|g_{j+1} - g_j|$ và chỉ giữ lại bộ ba thỏa mãn $\min(\Delta_{j-1}, \Delta_j) > 2{,}0$. Bước này loại bỏ các đoạn dừng đèn đỏ hoặc kẹt xe nghiêm trọng (nơi thị sai bằng 0).
+  \item \textbf{Chia train/val theo cấp độ video và ước lượng intrinsics:} Chia $15\%$ số video làm tập val để tránh rò rỉ khung cảnh, đồng thời tự động tính cặp tiêu cự chuẩn hóa từ góc nhìn ngang ước lượng $\text{hfov}$ của điện thoại ($\approx 65^\circ\text{--}75^\circ$):
+  \begin{equation}
+    f_{x,\text{norm}} = \frac{0{,}5}{\tan(\text{hfov}/2)}, \qquad
+    f_{y,\text{norm}} = f_{x,\text{norm}} \cdot \frac{W}{H} = f_{x,\text{norm}} \cdot \frac{640}{192}.
+  \end{equation}
+\end{itemize}
+
+\section{Bộ 7 thước đo chuẩn và 3 giao thức đánh giá công bằng}
+
+Trên tập $M$ điểm LiDAR hợp lệ trong vùng Garg crop của mỗi ảnh kiểm thử (với độ sâu thật $d_i$ và độ sâu dự đoán đã căn chỉnh $\hat{d}_i$ được kẹp vào $[10^{-3}, 80]\text{ m}$), đề tài tính đầy đủ 7 thước đo tiêu chuẩn của Eigen et al.~\cite{eigen2014depth}, sau đó lấy trung bình trên toàn bộ 697 ảnh:
+
+\begin{align}
+  \text{AbsRel} &= \frac{1}{M}\sum_{i=1}^{M} \frac{|d_i - \hat{d}_i|}{d_i} \; (\downarrow), &
+  \text{SqRel} &= \frac{1}{M}\sum_{i=1}^{M} \frac{(d_i - \hat{d}_i)^2}{d_i} \; (\downarrow), \label{eq:metrics_rel} \\
+  \text{RMSE} &= \sqrt{\frac{1}{M}\sum_{i=1}^{M} (d_i - \hat{d}_i)^2} \; (\downarrow), &
+  \text{RMSE}_{\log} &= \sqrt{\frac{1}{M}\sum_{i=1}^{M} (\ln d_i - \ln \hat{d}_i)^2} \; (\downarrow), \label{eq:metrics_rmse} \\
+  \delta_k &= \frac{1}{M}\sum_{i=1}^{M} \mathbb{I}\!\left[\max\!\left(\frac{d_i}{\hat{d}_i}, \frac{\hat{d}_i}{d_i}\right) < 1{,}25^k\right] \; (\uparrow), & k &\in \{1, 2, 3\}. \label{eq:metrics_delta}
+\end{align}
+
+\textbf{Cách đọc ý nghĩa vật lý của từng thước đo:} \texttt{AbsRel} đo sai số tỷ đối trung bình (ví dụ $0{,}115$ tương đương sai lệch bình quân $11{,}5\%$ khoảng cách); \texttt{SqRel} phạt bình phương sai số chia cho độ sâu, cực kỳ nhạy với các \emph{lỗi ngoại lai cục bộ} (\textit{outliers}) như lỗ đen vô cực hoặc biên xe bị loang; \texttt{RMSE} đo sai số tuyệt đối theo mét, chịu chi phối mạnh bởi vùng xa $20\text{--}80\text{ m}$; \texttt{RMSE}$_{\log}$ đánh giá sai số theo thang tỷ lệ logarit (công bằng giữa gần và xa); còn $\delta < 1{,}25$ cho biết tỷ lệ điểm có sai số nằm trong ngưỡng $\pm 25\%$ (tương ứng $\delta < 1{,}25^2 = 1{,}5625$ và $\delta < 1{,}25^3 \approx 1{,}953$).
+
+Một đóng góp phương pháp luận quan trọng của báo cáo là tách bạch rõ \textbf{3 giao thức căn chỉnh tỷ lệ} (Bảng~\ref{tab:protocols}) thay vì trộn lẫn kết quả từ các mô hình có bậc tự do khác nhau:
+
+\begin{table}[htbp]
+\centering
+\small
+\caption[Ba giao thức đánh giá chuẩn hóa được cài đặt trong eval\_kitti.py...]{Ba giao thức đánh giá chuẩn hóa được cài đặt trong \texttt{eval\_kitti.py} để bảo đảm so sánh khoa học và công bằng giữa các dòng phương pháp.}
+\label{tab:protocols}
+\begin{tabularx}{\textwidth}{@{}p{2.9cm}p{4.3cm}cY@{}}
+\toprule
+\textbf{Giao thức} & \textbf{Công thức căn chỉnh} & \textbf{Dùng GT?} & \textbf{Mục đích \& phạm vi áp dụng} \\
+\midrule
+\textbf{1. Median scaling} \newline (1 tham số) & $s_k = \dfrac{\text{median}(d)}{\text{median}(\hat{d})}$, \newline $\hat{d}_{\text{eval}} = s_k \cdot \hat{d}$ & Có \newline (1 số/ảnh) & Chuẩn của Monodepth2 để so sánh mọi mô hình tự giám sát đơn ảnh và Sparse SfM (khuyết duy nhất 1 hệ số tỷ lệ). \\
+\rowcolor{RowAlt}
+\textbf{2. Scale + Shift trên disparity} \newline (2 tham số) & $(s_k, t_k) = \arg\min_{s,t} \| s \hat{\delta} + t - 1/d \|_2^2$, \newline $\hat{d}_{\text{eval}} = (s_k \hat{\delta} + t_k)^{-1}$ & Có \newline (2 số/ảnh) & Bắt buộc khi đối sánh công bằng với \textit{Depth Anything V2} (vốn chỉ xuất disparity bất định cả tỷ lệ lẫn độ dịch). \\
+\textbf{3. Metric từ độ cao camera} \newline (RANSAC+SVD) & Fit mặt phẳng đường $n^\top X + c = 0$, \newline $s_k = h_{\text{cam}} / |n^\top \bar{X}|$ ($h_{\text{cam}} = 1{,}65\text{ m}$) & \textbf{Không} \newline (0 nhãn) & Đánh giá khả năng đo khoảng cách \textbf{mét thực tế} khi triển khai ngoài đời không có LiDAR; bộc lộ độ lệch tỷ lệ hệ thống. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Ngoài 7 chỉ số độ chính xác, trong Giao thức 1 chúng ta còn theo dõi thêm \textbf{hệ số biến thiên tỷ lệ} (\textit{Scale CV}):
+\begin{equation}
+  \text{Scale CV} = \frac{\text{std}(s_1, \dots, s_{697})}{\text{median}(s_1, \dots, s_{697})},
+\end{equation}
+đo mức độ nhất quán của thang độ sâu dự đoán giữa các khung cảnh khác nhau. Một mô hình có Scale CV nhỏ sẽ ổn định hơn rất nhiều khi chuyển sang đo khoảng cách mét liên tục trên video thực tế.

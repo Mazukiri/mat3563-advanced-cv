@@ -1,294 +1,337 @@
-\documentclass[12pt,a4paper]{article}
+% !TEX program = lualatex
+\documentclass[11pt,a4paper,oneside]{report}
 
 \usepackage{fontspec}
-\setmainfont{DejaVu Serif}
-\setsansfont{DejaVu Sans}
-\setmonofont{DejaVu Sans Mono}
+\setmainfont{DejaVu Serif}[Scale=0.89]
+\setsansfont{DejaVu Sans}[Scale=0.88]
+\setmonofont{DejaVu Sans Mono}[Scale=0.82]
 
-\usepackage[top=2.5cm, bottom=2.5cm, left=2.5cm, right=2.5cm]{geometry}
+\usepackage[a4paper, top=2.1cm, bottom=2.1cm, left=2.4cm, right=2.0cm, headheight=15pt]{geometry}
 \usepackage{graphicx}
-\usepackage{amsmath, amssymb}
 \usepackage{booktabs}
-\usepackage{array}
+\usepackage{tabularx}
 \usepackage{multirow}
-\usepackage{float}
+\usepackage{array}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{xcolor}
+\usepackage{colortbl}
 \usepackage{caption}
 \usepackage{subcaption}
-\usepackage{xcolor}
-\usepackage{setspace}
+\usepackage{float}
 \usepackage{enumitem}
-\usepackage[hidelinks, colorlinks=true, linkcolor=blue!70!black, urlcolor=blue!70!black, citecolor=blue!70!black]{hyperref}
+\usepackage{setspace}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{tcolorbox}
+\tcbuselibrary{skins,breakable}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,backgrounds,calc}
+\usepackage[hidelinks,bookmarks=true,bookmarksopen=true]{hyperref}
 
-\onehalfspacing
+\setstretch{1.18}
+\setlength{\parskip}{4pt}
+\setlength{\parindent}{0pt}
+\emergencystretch=1.8em
+
+% Color palette
+\definecolor{HUSBlue}{HTML}{12356B}
+\definecolor{HUSTeal}{HTML}{0D7C72}
+\definecolor{HUSSlate}{HTML}{334155}
+\definecolor{HUSLight}{HTML}{F1F5F9}
+\definecolor{HUSBorder}{HTML}{CBD5E1}
+\definecolor{HUSWarn}{HTML}{B45309}
+\definecolor{HUSWarnBg}{HTML}{FFFBEB}
+\definecolor{HUSGood}{HTML}{166534}
+\definecolor{HUSGoodBg}{HTML}{F0FDF4}
+\definecolor{HUSAlert}{HTML}{B91C1C}
+\definecolor{HUSAlertBg}{HTML}{FEF2F2}
+\definecolor{RowAlt}{HTML}{F8FAFC}
+\definecolor{RowHi}{HTML}{EBF4FF}
+
+% Vietnamese localization
 \renewcommand{\contentsname}{Mục lục}
+\renewcommand{\listfigurename}{Danh mục hình vẽ}
+\renewcommand{\listtablename}{Danh mục bảng biểu}
+\renewcommand{\chaptername}{Chương}
 \renewcommand{\figurename}{Hình}
 \renewcommand{\tablename}{Bảng}
-\renewcommand{\refname}{Tài liệu tham khảo}
+\renewcommand{\bibname}{Tài liệu tham khảo}
+
+% Clean non-uppercase chapter mark to prevent header collisions
+\renewcommand{\chaptermark}[1]{\markboth{\chaptername\ \thechapter.\ #1}{}}
+\renewcommand{\sectionmark}[1]{}
+
+% Chapter & Section styling (compact, crisp academic typography)
+\titleformat{\chapter}[display]
+  {\normalfont\sffamily\bfseries\color{HUSBlue}}
+  {\normalsize\MakeUppercase{\chaptername}\ \thechapter}{2pt}{\Large\raggedright}
+  [\vspace{3pt}\titlerule]
+\titlespacing*{\chapter}{0pt}{-22pt}{12pt}
+
+\titleformat{\section}{\normalfont\sffamily\bfseries\large\color{HUSBlue}}{\thesection}{0.55em}{}
+\titlespacing*{\section}{0pt}{10pt}{4pt}
+\titleformat{\subsection}{\normalfont\sffamily\bfseries\normalsize\color{HUSSlate}}{\thesubsection}{0.5em}{}
+\titlespacing*{\subsection}{0pt}{8pt}{3pt}
+\titleformat{\subsubsection}{\normalfont\sffamily\bfseries\small\color{HUSTeal}}{\thesubsubsection}{0.45em}{}
+
+% Header & Footer
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\sffamily\footnotesize\color{HUSSlate} MAT3563 — BTL Giữa kỳ (Nhóm 7)}
+\fancyhead[R]{\sffamily\footnotesize\color{HUSBlue} \leftmark}
+\fancyfoot[L]{\sffamily\footnotesize\color{HUSSlate} Mai Hoàng Đức — MSV: 22001565}
+\fancyfoot[R]{\sffamily\footnotesize\color{HUSBlue}\textbf{\thepage}}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0.3pt}
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[R]{\sffamily\footnotesize\color{HUSBlue}\textbf{\thepage}}\renewcommand{\headrulewidth}{0pt}}
+
+% Callout boxes
+\newtcolorbox{keybox}[1]{
+  breakable, enhanced,
+  colback=HUSLight, colframe=HUSBlue,
+  coltitle=white, fonttitle=\sffamily\bfseries\small,
+  title=#1, left=7pt, right=7pt, top=5pt, bottom=5pt,
+  arc=2pt, boxrule=0.7pt, before skip=6pt, after skip=6pt
+}
+\newtcolorbox{insightbox}[1]{
+  breakable, enhanced,
+  colback=HUSGoodBg, colframe=HUSGood,
+  coltitle=white, fonttitle=\sffamily\bfseries\small,
+  title=#1, left=7pt, right=7pt, top=5pt, bottom=5pt,
+  arc=2pt, boxrule=0.7pt, before skip=6pt, after skip=6pt
+}
+\newtcolorbox{warnbox}[1]{
+  breakable, enhanced,
+  colback=HUSWarnBg, colframe=HUSWarn,
+  coltitle=white, fonttitle=\sffamily\bfseries\small,
+  title=#1, left=7pt, right=7pt, top=5pt, bottom=5pt,
+  arc=2pt, boxrule=0.7pt, before skip=6pt, after skip=6pt
+}
+
+\captionsetup{font={small,sf}, labelfont={bf,color=HUSBlue}, margin=4pt, skip=5pt}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\renewcommand{\arraystretch}{1.15}
+\setlist[itemize]{nosep, topsep=2pt, leftmargin=1.4em}
+\setlist[enumerate]{nosep, topsep=2pt, leftmargin=1.5em}
+
+\graphicspath{{figures/}{results/}}
 
 \begin{document}
 
-% ==================== TRANG BÌA (THEO MẪU HUS - MIM) ====================
+% ==============================================================================
+% TRANG BÌA CHÍNH THỨC (1 TRANG DUY NHẤT)
+% ==============================================================================
 \begin{titlepage}
-\centering
-\vspace*{0.6cm}
-\includegraphics[height=2.6cm]{figures/logo_hus.png}\hspace{0.5cm}%
-\includegraphics[height=2.3cm]{figures/logo_mim.png}
+\begin{tikzpicture}[remember picture, overlay]
+  \draw[line width=2.0pt, color=HUSBlue]
+    ($(current page.north west)+(1.35cm,-1.35cm)$) rectangle
+    ($(current page.south east)+(-1.35cm,1.35cm)$);
+  \draw[line width=0.6pt, color=HUSTeal]
+    ($(current page.north west)+(1.55cm,-1.55cm)$) rectangle
+    ($(current page.south east)+(-1.55cm,1.55cm)$);
+\end{tikzpicture}
 
-\vspace{2.2cm}
-\noindent\rule{\textwidth}{1.2pt}
-\vspace{0.45cm}
+\begin{center}
+\sffamily
+\vspace*{0.2cm}
+{\large\textbf{ĐẠI HỌC QUỐC GIA HÀ NỘI}}\\[2pt]
+{\large\textbf{TRƯỜNG ĐẠI HỌC KHOA HỌC TỰ NHIÊN}}\\[2pt]
+{\normalsize\color{HUSBlue}\textbf{KHOA TOÁN -- CƠ -- TIN HỌC}}\\[12pt]
 
-{\Large\bfseries Ước lượng độ sâu và chuyển động camera tự giám sát\\[0.25em]
-cho bối cảnh giao thông đô thị\par}
+\begin{tabular}{cc}
+  \includegraphics[height=2.1cm]{logo_hus.png} & \hspace{1.4cm}
+  \includegraphics[height=2.1cm]{logo_mim.png}
+\end{tabular}
 
-\vspace{0.45cm}
-\noindent\rule{\textwidth}{1.2pt}
+\vspace{0.85cm}
+{\large\color{HUSSlate}\textbf{BÁO CÁO BÀI TẬP LỚN GIỮA KỲ}}\\[3pt]
+{\normalsize\color{HUSSlate} Học phần: \textbf{MAT3563 — Các vấn đề chọn lọc về Thị giác máy tính}}\\[0.75cm]
 
-\vspace{1.6cm}
-{\large Khoa Toán - Cơ - Tin học\\[0.3em]
-Trường Đại học Khoa học Tự nhiên, ĐHQGHN\par}
+\rule{0.88\textwidth}{1.2pt}\\[12pt]
+{\LARGE\bfseries\color{HUSBlue} ƯỚC LƯỢNG ĐỘ SÂU VÀ CHUYỂN ĐỘNG CAMERA\\[5pt]
+TỪ VIDEO BẰNG HỌC TỰ GIÁM SÁT}\\[9pt]
+{\small\itshape\color{HUSSlate} Xây dựng hệ thống Monodepth2 from-scratch, lọc vật thể động chọn lọc,\\
+knowledge distillation từ Depth Anything V2, đối sánh đa phương pháp trên KITTI\\
+và chuẩn bị triển khai thời gian thực cho giao thông Hà Nội}\\[10pt]
+\rule{0.88\textwidth}{1.2pt}
 
-\vspace{2.2cm}
-\begin{minipage}[t]{0.48\textwidth}
-\raggedright
-\textit{Sinh viên (Nhóm 07):}\\
-Mai Hoàng Đức - 22001565
-\end{minipage}
-\hfill
-\begin{minipage}[t]{0.48\textwidth}
-\raggedleft
-\textit{Giảng viên hướng dẫn:}\\
-TS. Cao Văn Chung
-\end{minipage}
+\vspace{0.9cm}
+
+\begin{tcolorbox}[width=0.88\textwidth, colback=HUSLight, colframe=HUSBlue, arc=3pt, boxrule=0.8pt, left=12pt, right=12pt, top=8pt, bottom=8pt]
+\renewcommand{\arraystretch}{1.28}
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{4.3cm}p{8.4cm}@{}}
+\textbf{Giảng viên hướng dẫn:} & TS. Cao Văn Chung \\
+\textbf{Nhóm thực hiện:} & Nhóm 7 (thực hiện cá nhân) \\
+\textbf{Sinh viên thực hiện:} & \textbf{Mai Hoàng Đức} \\
+\textbf{Mã sinh viên:} & 22001565 \\
+\textbf{Lớp / Ngành:} & K67A3 — Khoa học Máy tính và Thông tin \\
+\textbf{Kho mã nguồn (GitHub):} & \texttt{github.com/Mazukiri/mat3563-advanced-cv} \\
+\end{tabular}
+\end{tcolorbox}
 
 \vfill
-{\large\bfseries Hà Nội - 2026\par}
-\vspace*{0.8cm}
+{\normalsize\textbf{Hà Nội, tháng 11 năm 2026}}
+\vspace*{0.2cm}
+\end{center}
 \end{titlepage}
 
-% ==================== TRANG TÓM TẮT ====================
-\setcounter{page}{2}
-\section*{Tóm tắt}
-\addcontentsline{toc}{section}{Tóm tắt}
+% ==============================================================================
+% TÓM TẮT & PHẦN ĐẦU
+% ==============================================================================
+\pagenumbering{roman}
+\markboth{Tóm tắt}{}
 
-Báo cáo giữa kỳ trình bày quá trình thiết kế, tái lập và cải tiến hệ thống ước lượng độ sâu đơn ảnh (Monocular Depth Estimation) kết hợp ước lượng chuyển động camera 6-DoF theo hướng học tự giám sát (self-supervised learning) cho bối cảnh giao thông đô thị. Trên nền tảng kiến trúc Monodepth2 tự cài đặt độc lập với đa dạng encoder (ResNet18, ResNet50, MobileNetV3-Large), đề tài thực hiện đầy đủ các thí nghiệm cắt bỏ thành phần (ablation) cho auto-masking và minimum reprojection, đồng thời đề xuất và kiểm chứng hai hướng cải tiến trọng tâm: (1) che vùng đối tượng động có chọn lọc hai vòng kết hợp mặt nạ phân đoạn YOLO11m-seg và kiểm tra mâu thuẫn hình học; (2) chưng cất tri thức bất biến tỷ lệ--dịch chuyển (scale-and-shift invariant distillation) từ mô hình nền tảng Depth Anything V2-Large.
+\chapter*{Tóm tắt}
+\addcontentsline{toc}{chapter}{Tóm tắt}
+{\small\setstretch{1.10}
+Bài toán ước lượng độ sâu đơn ảnh (\textit{Monocular Depth Estimation}) tìm cách khôi phục khoảng cách 3D từ duy nhất một ảnh RGB 2D — vốn là một bài toán ngược thiếu ràng buộc (\textit{ill-posed}) nhưng đóng vai trò nền tảng cho hỗ trợ lái xe (ADAS), tránh va chạm trên xe hai bánh và robot tự hành. Việc huấn luyện có giám sát bằng cảm biến LiDAR đòi hỏi chi phí phần cứng và hiệu chuẩn cao, khó mở rộng sang các môi trường đặc thù như giao thông đô thị Hà Nội. Báo cáo này trình bày toàn bộ quá trình nghiên cứu, xây dựng hệ thống \textit{from-scratch} và kiểm chứng thực nghiệm ở giai đoạn giữa kỳ của Nhóm 7 theo hướng \textbf{học tự giám sát (\textit{self-supervised learning}) từ video đơn ảnh}.
 
-Toàn bộ các mô hình được huấn luyện trên tập KITTI \textit{eigen\_zhou} (39.810 bộ ba khung hình, chạy lặp 3 seed độc lập cho các cấu hình chính) và đánh giá trên 697 ảnh KITTI Eigen test theo ba giao thức: căn chỉnh trung vị (median scaling), căn chỉnh hai tham số (scale+shift) để đối sánh công bằng với Depth Anything V2 (Small/Base/Large), và khôi phục tỷ lệ độ sâu tuyệt đối theo mét từ độ cao camera (không dùng LiDAR). Ngoài ra, hệ thống được đối sánh trực tiếp với phương pháp hình học cổ điển Structure-from-Motion thưa (pycolmap), tối ưu hóa tốc độ bước huấn luyện trên GPU ($\times 1.42$) và xuất sang định dạng ONNX nhẹ cho thiết bị di động.
+Toàn bộ pipeline — từ tiền xử lý memmap cho 60 tuyến đường KITTI Raw (84.608 khung hình), chuẩn bị cache phân đoạn đối tượng động và disparity của mô hình nền tảng, đến cài đặt độc lập hệ thống \texttt{Monodepth2} (hỗ trợ đa backbone ResNet18, ResNet50, MobileNetV3-Large), đánh giá trên 697 ảnh KITTI Eigen test theo 3 giao thức chuẩn hóa, tái tạo đối sánh Sparse SfM (\texttt{pycolmap}), khôi phục tỷ lệ mét không cần ground truth bằng RANSAC+SVD, tối ưu hóa bước huấn luyện trên GPU AMD MI250 và xuất mô hình di động ONNX — đều được xây dựng độc lập và kiểm chứng đa seed (3 random seeds cho các cấu hình chính). Các phát hiện khoa học cốt lõi bao gồm:
 
-\newpage
+\begin{enumerate}
+  \item \textbf{Kiểm chứng nền tảng chuẩn xác:} Bản cài đặt \texttt{base\_r18} (14,84M tham số) đạt $\text{AbsRel} = 0{,}115 \pm 0{,}000$, $\text{SqRel} = 0{,}915 \pm 0{,}028$, $\text{RMSE} = 4{,}826 \pm 0{,}022\text{ m}$ qua 3 seed, khớp sát bài báo gốc Godard et al. (ICCV 2019: $0{,}115$). Hai thực nghiệm ablation xác nhận vai trò thiết yếu của \textit{auto-masking} (bỏ đi làm SqRel xấu hơn $+24{,}4\%$) và \textit{minimum reprojection} (thay bằng trung bình làm $\delta < 1{,}25$ giảm $-1{,}1\%$).
+  \item \textbf{Hành trình thử--sai 2 vòng với vật thể động:} Việc che mù 100\% pixel xe và người bằng YOLO11m-seg ở Vòng 1 làm chất lượng sụp đổ ($\text{AbsRel}: 0{,}115 \to 0{,}138$, $+20\%$) do mạng mất tín hiệu học hình học trên xe đỗ ven đường. Thiết kế lại Vòng 2 chỉ gắn cờ vật mâu thuẫn bằng hai tiêu chí gần trực giao (sai số tái dựng so với phân vị 90 của nền có vân, và mâu thuẫn log-disparity với teacher DA-V2) lọc đúng $14{,}8\%$ trong 97.088 đối tượng ($8{,}0\%$ pixel xe), khôi phục hoàn toàn baseline ($\text{AbsRel} = 0{,}115$, $\text{RMSE} = 4{,}814\text{ m}$), đồng thời chỉ ra trung thực rằng trên KITTI ít xe động, che vật động riêng lẻ chưa tạo cải thiện có ý nghĩa thống kê.
+  \item \textbf{Hiệu quả rõ rệt của scale-shift-invariant knowledge distillation:} Chưng cất từ Depth Anything V2-Large (335,3M) vào ResNet18 ở $w=0{,}2$ cắt giảm gần $9\%$ lỗi ngoại lai $\text{SqRel}$ ($0{,}915 \to 0{,}836 \pm 0{,}025$), giảm $\text{RMSE}$ từ $4{,}826 \to 4{,}674\text{ m}$ và siết chặt độ ổn định tỷ lệ liên khung (\textit{scale CV}: $8{,}8\% \to 7{,}4\%$). Phân tích từng ảnh trên 697 ảnh test giải thích bản chất cải thiện: trên top-10\% ảnh khó nhất của baseline, mô hình chưng cất thắng $54/70$ ảnh và giảm $\text{AbsRel}$ tới $-14{,}6\%$. Khảo sát hệ số $w \in \{0; 0{,}05; 0{,}2; 0{,}5\}$ tìm ra điểm cân bằng tối ưu tại $w=0{,}05$ ($\text{AbsRel}=0{,}112$, $\text{RMSE}=4{,}632\text{ m}$, $\delta<1{,}25=0{,}881$), vượt cả ResNet50 baseline (34,57M) trên RMSE; phiên bản di động MobileNetV3-Large (6,69M, ONNX $25{,}5\text{ MiB}$) đạt $\text{RMSE}=4{,}703\text{ m}$, vượt cả ResNet18 baseline.
+  \item \textbf{Đối sánh công bằng 3 hướng tiếp cận và đánh giá hệ thống:} Dưới giao thức thống nhất 2 tham số \textit{scale+shift}, DA-V2-Large zero-shot vẫn dẫn đầu về độ chính xác ($0{,}094 / 4{,}336\text{ m}$) nhưng nặng hơn 23$\times$--50$\times$. Sparse SfM (\texttt{pycolmap}, 8 drives, 200 ảnh, $\approx 392$ điểm/ảnh) đạt $\text{AbsRel}=0{,}068$ tốt nhất nhưng chịu lỗi ngoại lai cao nhất ($\text{SqRel}=1{,}170$), chỉ dựng được đám mây điểm thưa và bộc lộ tính không tất định (lần chạy 1 thất bại khởi tạo cả drive 0013). Khôi phục mét không cần GT bằng RANSAC+SVD hội tụ $697/697$ ảnh nhưng bộc lộ độ lệch tỷ lệ hệ thống $-4{,}9\%$ đến $-8{,}7\%$. Tối ưu GPU trên AMD MI250 cho thấy gộp SSIM thủ công chậm hơn ($\times 0{,}91$) do tăng lưu lượng bộ nhớ, trong khi \texttt{torch.compile} đạt tăng tốc $\times 1{,}42$ ($112{,}9 \to 79{,}8\text{ ms/step}$).
+\end{enumerate}
 
-% ==================== MỤC LỤC ====================
+\textbf{Từ khóa:} \textit{Self-supervised monocular depth estimation, Monodepth2, photometric reprojection, auto-masking, selective dynamic masking, scale-and-shift invariant distillation, Depth Anything V2, Sparse SfM, RANSAC road-plane metric scaling, MobileNetV3, torch.compile, KITTI.}
+\par}
+
+\clearpage
+\markboth{Mục lục}{}
 \tableofcontents
-\newpage
+\clearpage
+\markboth{Danh mục hình vẽ}{}
+\listoffigures
+\clearpage
+\markboth{Danh mục bảng biểu}{}
+\listoftables
 
-% ==================== CHƯƠNG 1 ====================
-\section{Giới thiệu}
+\clearpage
+\markboth{Danh mục ký hiệu và thuật ngữ}{}
+\chapter*{Danh mục ký hiệu và quy ước thuật ngữ}
+\addcontentsline{toc}{chapter}{Danh mục ký hiệu và quy ước thuật ngữ}
 
-\subsection{Đặt vấn đề}
-Ước lượng độ sâu từ một ảnh đơn (Monocular Depth Estimation) là bài toán cốt lõi trong thị giác máy tính ứng dụng cho xe tự hành, hệ thống hỗ trợ lái xe nâng cao (ADAS) và phân tích giao thông đô thị. So với cảm biến LiDAR hoặc hệ thống camera stereo đòi hỏi chi phí phần cứng cao và hiệu chuẩn nghiêm ngặt, ước lượng độ sâu từ một camera đơn giúp giảm mạnh chi phí triển khai và có thể tận dụng trực tiếp camera hành trình sẵn có.
+Để đảm bảo văn phong khoa học tường minh và chính xác, báo cáo giữ nguyên các thuật ngữ chuyên ngành tiếng Anh thông dụng trong cộng đồng Học máy và Thị giác máy tính thay vì dịch cưỡng ép sang tiếng Việt. Bảng dưới đây tóm tắt các ký hiệu toán học và thuật ngữ cốt lõi dùng xuyên suốt tài liệu.
 
-Các phương pháp học có giám sát truyền thống yêu cầu lượng lớn nhãn độ sâu LiDAR đắt đỏ để huấn luyện. Ngược lại, học tự giám sát từ chuỗi video đơn ảnh (tiêu biểu là Monodepth2~\cite{godard2019}) loại bỏ hoàn toàn nhu cầu nhãn độ sâu bằng cách tận dụng tính nhất quán quang học giữa các khung hình liên tiếp cùng mạng ước lượng tư thế camera (PoseNet).
-
-\subsection{Thách thức và Mục tiêu giai đoạn giữa kỳ}
-Trong bối cảnh giao thông đô thị mật độ cao (đặc biệt là giao thông Hà Nội với xe máy và phương tiện di chuyển dày đặc), giả thiết cảnh tĩnh của học tự giám sát thường xuyên bị vi phạm. Các phương tiện di chuyển cùng chiều và xấp xỉ vận tốc camera tạo ra hiện tượng ``lỗ đen'' độ sâu vô cực; đồng thời bản đồ độ sâu của mạng nhẹ thường bị mờ tại biên đối tượng.
-
-Mục tiêu của giai đoạn giữa kỳ bao gồm:
-\begin{itemize}[leftmargin=1.5em]
-  \item Tái lập độc lập và kiểm chứng chuẩn mực mô hình \textbf{Monodepth2} (ResNet18, ResNet50) cùng các thí nghiệm ablation.
-  \item Xây dựng và đánh giá định lượng hai cải tiến: \textbf{Che vật thể động có chọn lọc} và \textbf{Chưng cất tri thức từ Depth Anything V2-Large}.
-  \item Đối sánh công bằng với hai họ phương pháp độc lập: mô hình nền tảng zero-shot \textbf{Depth Anything V2}~\cite{yang2024} và phương pháp hình học cổ điển \textbf{SfM thưa (pycolmap)}~\cite{schonberger2016}.
-  \item Khảo sát khôi phục độ sâu tuyệt đối (đơn vị mét) từ độ cao camera, tối ưu tốc độ GPU và nén mô hình xuống \textbf{MobileNetV3-Large + ONNX}.
-\end{itemize}
-
-% ==================== CHƯƠNG 2 ====================
-\section{Dữ liệu và Giao thức đánh giá}
-
-\subsection{Bộ dữ liệu KITTI Raw (Eigen Split)}
-Thí nghiệm chuẩn hóa được tiến hành trên bộ dữ liệu giao thông chuẩn \textbf{KITTI Raw}~\cite{geiger2012} theo phân chia của Zhou và Eigen:
-\begin{itemize}[leftmargin=1.5em]
-  \item \textbf{Tập huấn luyện (\textit{eigen\_zhou}):} 39.810 bộ ba khung hình liên tiếp $(I_{t-1}, I_t, I_{t+1})$ từ 60 chuỗi lái xe, chuẩn hóa kích thước về $640 \times 192$.
-  \item \textbf{Tập kiểm thử (\textit{Eigen test}):} 697 ảnh độc lập có độ sâu chuẩn LiDAR thưa, đánh giá trong vùng cắt Garg và giới hạn khoảng cách $\le 80\,\text{m}$.
-  \item \textbf{Dữ liệu tiền tính toán (phục vụ cải tiến):} Mặt nạ phân đoạn đối tượng xe/người từ YOLO11m-seg, mặt nạ vật thể mâu thuẫn vòng 2, và bản đồ nghịch đảo độ sâu (disparity) từ teacher Depth Anything V2-Large.
-\end{itemize}
-
-\subsection{Các độ đo và Ba giao thức đánh giá}
-Chất lượng ước lượng độ sâu được đánh giá bằng 7 chỉ số chuẩn: bốn chỉ số sai số (càng thấp càng tốt) gồm $\text{AbsRel}$, $\text{SqRel}$, $\text{RMSE}$, $\text{RMSE}_{\log}$ và ba chỉ số độ chính xác ngưỡng (càng cao càng tốt) gồm $\delta < 1.25$, $\delta < 1.25^2$, $\delta < 1.25^3$. Để đảm bảo công bằng giữa các họ mô hình khác nhau, báo cáo sử dụng đồng thời 3 giao thức:
-\begin{enumerate}[leftmargin=1.5em]
-  \item \textbf{Median Scaling (chuẩn Monodepth2):} Nhân độ sâu dự đoán với hệ số tỷ lệ $s = \text{median}(D_{\text{gt}}) / \text{median}(D_{\text{pred}})$ cho từng ảnh.
-  \item \textbf{Scale + Shift trên Disparity (chuẩn Depth Anything V2):} Khớp hai tham số $(a, b)$ bằng bình phương tối thiểu trên disparity để so sánh sòng phẳng giữa mô hình tự giám sát và mô hình nền tảng zero-shot.
-  \item \textbf{Độ sâu tuyệt đối theo mét (không dùng GT):} Khớp mặt phẳng mặt đường bằng RANSAC trên vùng đáy--giữa ảnh rồi suy ra hệ số tỷ lệ từ độ cao camera đã biết ($h_{\text{cam}} = 1.65\,\text{m}$ trên KITTI).
-\end{enumerate}
-
-% ==================== CHƯƠNG 3 ====================
-\section{Mô hình nền tảng tự giám sát (Monodepth2)}
-
-\subsection{Kiến trúc mạng DepthNet và PoseNet}
-Hệ thống tự giám sát gồm hai mạng được huấn luyện đồng thời:
-\begin{itemize}[leftmargin=1.5em]
-  \item \textbf{DepthNet:} Kiến trúc Encoder--Decoder dạng U-Net với skip connections ở 4 mức phân giải, xuất ra bản đồ disparity đa tỷ lệ. Đề tài cài đặt linh hoạt 3 encoder: ResNet18 (baseline), ResNet50 (năng lực biểu diễn cao hơn) và MobileNetV3-Large (tối ưu cho thiết bị di động).
-  \item \textbf{PoseNet:} Nhận cặp khung hình liên tiếp $(I_t, I_{t'})$ với $t' \in \{t-1, t+1\}$ và dự đoán phép biến đổi cứng 6-DoF $T_{t \to t'} \in SE(3)$ gồm vector tịnh tiến và góc quay trục--góc.
-\end{itemize}
-
-\subsection{Hàm mất mát tự giám sát}
-Từ độ sâu dự đoán $D_t$ và tư thế $T_{t \to t'}$, mỗi pixel ở khung hình đích $I_t$ được chiếu ngược sang khung hình nguồn $I_{t'}$ qua phép biến đổi hình học dự phóng để tạo ảnh tái dựng $I_{t' \to t}$. Sai số quang học kết hợp SSIM và $L_1$:
-\begin{equation}
-  pe(I_a, I_b) = \frac{\alpha}{2}\bigl(1 - \text{SSIM}(I_a, I_b)\bigr) + (1 - \alpha)\,\|I_a - I_b\|_1, \quad \alpha = 0.85.
-\end{equation}
-Hai cơ chế then chốt của Monodepth2 giúp ổn định huấn luyện:
-\begin{itemize}[leftmargin=1.5em]
-  \item \textbf{Minimum Reprojection:} Lấy $\mathcal{L}_p = \min_{t' \in \{t-1, t+1\}} pe(I_t, I_{t' \to t})$ theo từng pixel để xử lý vùng bị che khuất (occlusion) khi camera di chuyển.
-  \item \textbf{Auto-masking:} Chỉ tính loss trên những pixel có sai số tái dựng nhỏ hơn sai số giữa hai ảnh gốc chưa biến đổi ($\mu = \mathbb{I}[\min_{t'} pe(I_t, I_{t' \to t}) < \min_{t'} pe(I_t, I_{t'})]$), giúp tự động loại bỏ các điểm tĩnh hoặc vật thể di chuyển cùng tốc độ camera.
-  \item \textbf{Điều chuẩn mượt biên (Edge-aware Smoothness):} Khuyến khích bản đồ nghịch đảo độ sâu mượt tại vùng ảnh đồng nhất nhưng giữ sắc nét tại biên ảnh có gradient lớn.
-\end{itemize}
-
-% ==================== CHƯƠNG 4 ====================
-\section{Hai cải tiến đề xuất}
-
-\subsection{Cải tiến 1: Che đối tượng động có chọn lọc hai vòng}
-Trong giao thông đô thị, xe máy và ô tô di chuyển gây nhiễu mạnh cho photometric loss. Đề tài thiết kế và so sánh hai vòng lọc mặt nạ:
-\begin{itemize}[leftmargin=1.5em]
-  \item \textbf{Vòng 1 (\texttt{motion\_r18}):} Dùng YOLO11m-seg phân đoạn và che \textit{toàn bộ} pixel thuộc lớp xe/người khỏi photometric loss. Thực nghiệm chỉ ra cách này loại bỏ luôn các xe đang đỗ (vốn là nguồn tín hiệu hình học rất tốt), khiến AbsRel suy giảm từ $0.115$ xuống $0.138$.
-  \item \textbf{Vòng 2 (\texttt{motion2\_r18}):} Phân tích từng thành phần liên thông của mặt nạ YOLO11m-seg (tổng cộng 97.088 đối tượng trên tập train/val) và chỉ gắn cờ che những đối tượng thực sự mâu thuẫn: sai số tái dựng cao bất thường (7.820 vật) hoặc mâu thuẫn với bản đồ disparity của Depth Anything V2 (7.352 vật). Kết quả chỉ có \textbf{14.8\% số đối tượng} (tương ứng \textbf{8.0\% pixel xe/người}) bị che, bảo toàn hoàn toàn tín hiệu học từ các phương tiện đứng yên.
-\end{itemize}
-
-\begin{figure}[H]
-  \centering
-  \includegraphics[width=0.95\textwidth]{figures/masks.png}
-  \caption{Minh họa mặt nạ đối tượng động: vòng 1 che toàn bộ xe/người (giữa) so với vòng 2 chỉ che các vật thể thực sự gây mâu thuẫn hình học (phải).}
-  \label{fig:masks}
-\end{figure}
-
-\subsection{Cải tiến 2: Chưng cất tri thức từ Depth Anything V2-Large}
-Để khắc phục hạn chế mờ biên và thiếu cấu trúc hình học toàn cục của mạng tự giám sát nhẹ, đề tài bổ sung thành phần mất mát chưng cất bất biến tỷ lệ và dịch chuyển từ teacher Depth Anything V2-Large:
-\begin{equation}
-  \mathcal{L}_{\text{total}} = \mathcal{L}_{\text{self-sup}} + w \cdot \mathcal{L}_{\text{SSI}}(\hat{d}_{\text{student}}, \hat{d}_{\text{teacher}}),
-\end{equation}
-trong đó $\hat{d}$ là bản đồ disparity đã chuẩn hóa theo trung vị và độ lệch tuyệt đối trung bình (MAD), và trọng số $w \in \{0.05, 0.2, 0.5\}$ được khảo sát hệ thống. Kỹ thuật này giúp mạng nhẹ ResNet18 và MobileNetV3-Large kế thừa biên vật thể sắc nét của teacher 335M tham số mà không làm tăng chi phí suy luận.
-
-% ==================== CHƯƠNG 5 ====================
-\section{Kết quả thực nghiệm và Đối sánh}
-
-Toàn bộ các mô hình tự giám sát được huấn luyện cùng thiết lập: 20 epoch, batch size 12, tối ưu Adam ($lr = 10^{-4}$, giảm $10\times$ tại epoch 15), precision \texttt{bf16}. Các cấu hình chủ chốt được chạy lặp \textbf{3 seed độc lập} để đảm bảo độ tin cậy thống kê.
-
-\subsection{Kết quả theo giao thức Median Scaling (chuẩn Monodepth2)}
-
-\begin{table}[H]
+\begin{table}[htbp]
 \centering
-\caption{Kết quả trên KITTI Eigen test (697 ảnh, $\le 80\,\text{m}$) theo giao thức Median Scaling.}
-\label{tab:median}
-\resizebox{\textwidth}{!}{%
-\begin{tabular}{lcccccccl}
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}p{3.4cm}Y@{}}
 \toprule
-\textbf{Mô hình} & \textbf{AbsRel}$\downarrow$ & \textbf{SqRel}$\downarrow$ & \textbf{RMSE}$\downarrow$ & \textbf{RMSElog}$\downarrow$ & $\boldsymbol{\delta<1.25}\uparrow$ & $\boldsymbol{\delta<1.25^2}\uparrow$ & $\boldsymbol{\delta<1.25^3}\uparrow$ & \textbf{Ghi chú} \\
+\textbf{Ký hiệu / Thuật ngữ} & \textbf{Ý nghĩa trong báo cáo} \\
 \midrule
-Monodepth2 (bài báo gốc) & 0.115 & 0.903 & 4.863 & 0.193 & 0.877 & 0.959 & 0.981 & Tham chiếu ResNet18 \\
-\midrule
-\texttt{base\_r18} (3 seed) & $0.115\pm0.000$ & $0.915\pm0.028$ & $4.826\pm0.022$ & $0.192\pm0.000$ & $0.878\pm0.001$ & 0.960 & 0.981 & Baseline tự cài đặt \\
-\texttt{noauto\_r18} & 0.120 & 1.138 & 5.132 & 0.197 & 0.876 & 0.957 & 0.979 & Ablation: bỏ auto-mask \\
-\texttt{avgreproj\_r18} & 0.118 & 0.898 & 4.919 & 0.199 & 0.867 & 0.956 & 0.979 & Ablation: avg thay min \\
-\texttt{base\_r50} & 0.108 & 0.828 & 4.675 & 0.187 & 0.887 & 0.962 & 0.982 & Encoder ResNet50 \\
-\midrule
-\texttt{motion\_r18} (vòng 1) & 0.138 & 1.103 & 5.027 & 0.202 & 0.838 & 0.947 & 0.979 & Che mọi xe/người \\
-\texttt{motion2\_r18} (3 seed) & $0.115\pm0.001$ & $0.907\pm0.031$ & $4.814\pm0.052$ & $0.191\pm0.002$ & $0.878\pm0.002$ & 0.960 & 0.981 & Che vật mâu thuẫn (v2) \\
-\texttt{distill\_r18} (3 seed) & $0.116\pm0.001$ & $0.836\pm0.025$ & $4.674\pm0.045$ & $0.185\pm0.001$ & $0.873\pm0.001$ & 0.963 & 0.984 & Chưng cất DA-V2 ($w=0.2$) \\
-\textbf{\texttt{full2\_r18\_w005}} & \textbf{0.112} & \textbf{0.824} & \textbf{4.632} & \textbf{0.183} & \textbf{0.881} & \textbf{0.964} & \textbf{0.984} & \textbf{Che v2 + distill ($w=0.05$)} \\
-\texttt{mobile\_full} & 0.116 & 0.850 & 4.703 & 0.186 & 0.871 & 0.963 & 0.984 & MobileNetV3-L (di động) \\
+$I_t, I_{t-1}, I_{t+1}$ & Bộ ba khung hình video liên tiếp (\textit{triplet}): khung đích (\textit{target}) $I_t$ và hai khung nguồn (\textit{source}) $I_s,\ s \in \{t-1, t+1\}$. \\
+$D_t(p), d_t(p)$ & Bản đồ độ sâu (\textit{depth}, mét hoặc tỷ lệ tương đối) và độ nghịch đảo độ sâu (\textit{disparity} $\propto 1/D_t$) tại pixel $p = (u, v)^\top$. \\
+$K \in \mathbb{R}^{3\times 3}$ & Ma trận nội tại camera (\textit{camera intrinsics}): tiêu cự $(f_x, f_y)$ và quang tâm $(c_x, c_y)$. \\
+$T_{t\to s} \in SE(3)$ & Phép biến đổi cứng 6 bậc tự do (\textit{relative camera pose}) gồm ma trận quay $R \in SO(3)$ và vector tịnh tiến $t \in \mathbb{R}^3$ từ khung $t$ sang $s$. \\
+\textit{View synthesis / Warping} & Phép chiếu ngược điểm ảnh 2D ra 3D rồi chiếu lại sang ảnh nguồn $I_s$ bằng nội suy song tuyến khả vi (\textit{bilinear grid sampling}) để tái dựng $\hat{I}_{s\to t}$. \\
+\textit{Photometric loss} & Hàm mất mát đo độ sai khác màu sắc và cấu trúc giữa ảnh tái dựng và ảnh gốc: $0{,}85\,\text{SSIM} + 0{,}15\,L_1$. \\
+\textit{Min reprojection} & Lấy sai số tái dựng nhỏ nhất theo từng pixel giữa các khung nguồn thay vì trung bình, nhằm xử lý vùng bị che khuất (\textit{occlusion}). \\
+\textit{Auto-masking} & Cơ chế tự động loại bỏ pixel đứng yên hoặc di chuyển cùng vận tốc camera bằng cách so sánh sai số sau warp với sai số ảnh gốc chưa warp (\textit{identity error}). \\
+\textit{Median scaling} & Giao thức chuẩn hóa tỷ lệ 1 tham số: $s = \text{median}(D_{\text{gt}})/\text{median}(\hat{D})$ dùng để đánh giá các mô hình đơn ảnh tự giám sát. \\
+\textit{Scale-shift alignment} & Giao thức căn chỉnh 2 tham số $(s, t)$ trên disparity bằng bình phương tối thiểu sao cho $s \hat{d} + t \approx 1/D_{\text{gt}}$, bắt buộc khi so sánh với mô hình \textit{affine-invariant} như DA-V2. \\
+\textit{Knowledge distillation} & Chưng cất tri thức từ mô hình giáo viên lớn (\textit{teacher}, DA-V2-Large) sang mô hình học sinh gọn nhẹ (\textit{student}) thông qua hàm mất mát bất biến tỷ lệ--dịch chuyển (\textit{SSI loss}). \\
+\textit{Sparse SfM} & Tái tạo cấu trúc 3D thưa từ chuỗi ảnh (\textit{Structure-from-Motion}) bằng đặc trưng cổ điển SIFT và tối ưu hóa chùm tia (\textit{Bundle Adjustment}) qua \texttt{pycolmap}/COLMAP. \\
+\textit{Ground Truth (GT)} & Nhãn độ sâu chuẩn thực tế đo từ cảm biến LiDAR Velodyne chiếu lên mặt phẳng ảnh camera. \\
+\textit{Scale CV} & Hệ số biến thiên tỷ lệ (\textit{Coefficient of Variation}: $\sigma_r / \text{median}(r)$) đo mức độ ổn định của tỷ lệ độ sâu qua 697 ảnh kiểm thử. \\
 \bottomrule
-\end{tabular}}
+\end{tabularx}
 \end{table}
 
-\textbf{Nhận xét chính:}
-\begin{itemize}[leftmargin=1.5em]
-  \item Baseline \texttt{base\_r18} tái lập chính xác bài báo gốc (AbsRel $0.115$, RMSE $4.826$ tốt hơn $4.863$ của tác giả). Cắt bỏ auto-mask hoặc min-reprojection đều làm sai số tăng rõ rệt.
-  \item Kết hợp che vòng 2 và chưng cất với trọng số vừa phải $w=0.05$ (\texttt{full2\_r18\_w005}) đạt kết quả tốt nhất trên họ ResNet18: giảm RMSE từ $4.826 \to 4.632$ và RMSElog từ $0.192 \to 0.183$, \textbf{vượt cả ResNet50 baseline} ($4.675 / 0.187$).
-  \item Phiên bản di động gọn nhẹ \texttt{mobile\_full} (MobileNetV3-Large) đạt RMSE $4.703$, vượt cả baseline ResNet18.
-\end{itemize}
+\clearpage
+\pagenumbering{arabic}
 
-\begin{figure}[H]
-  \centering
-  \includegraphics[width=0.92\textwidth]{results/curves.png}
-  \caption{Đường cong hội tụ trên tập validation KITTI của các biến thể Monodepth2 qua 20 epoch.}
-  \label{fig:curves}
-\end{figure}
+\input{report_sec/ch1}
+\input{report_sec/ch2}
+\input{report_sec/ch3}
+\input{report_sec/ch4}
+\input{report_sec/ch5}
+\input{report_sec/ch6}
+\input{report_sec/ch7}
+\input{report_sec/ch8}
 
-\subsection{Đối sánh với Depth Anything V2 và Phương pháp hình học SfM thưa}
+\markboth{Tài liệu tham khảo}{}
+\begin{thebibliography}{99}
+\addcontentsline{toc}{chapter}{Tài liệu tham khảo}
 
-\begin{table}[H]
-\centering
-\caption{Đối sánh với Depth Anything V2 (giao thức Scale+Shift, 697 ảnh) và SfM thưa (pycolmap, 200 ảnh).}
-\label{tab:compare}
-\resizebox{\textwidth}{!}{%
-\begin{tabular}{llcccccc}
-\toprule
-\textbf{Mô hình} & \textbf{Giao thức} & \textbf{AbsRel}$\downarrow$ & \textbf{SqRel}$\downarrow$ & \textbf{RMSE}$\downarrow$ & \textbf{RMSElog}$\downarrow$ & $\boldsymbol{\delta<1.25}\uparrow$ & \textbf{Đặc điểm} \\
-\midrule
-\texttt{DA-V2-Large} & Scale+Shift (697 ảnh) & \textbf{0.094} & \textbf{0.736} & \textbf{4.336} & \textbf{0.167} & \textbf{0.913} & Zero-shot (teacher 335M) \\
-\texttt{DA-V2-Small} & Scale+Shift (697 ảnh) & 0.099 & 0.786 & 4.494 & 0.171 & 0.902 & Zero-shot nhẹ (25M) \\
-\texttt{full2\_r18\_w005} & Scale+Shift (697 ảnh) & 0.107 & 0.809 & 4.755 & 0.181 & 0.882 & Tự GS + chưng cất \\
-\texttt{base\_r18} & Scale+Shift (697 ảnh) & 0.108 & 0.819 & 4.952 & 0.189 & 0.878 & Tự GS baseline \\
-\midrule
-\texttt{SfM (pycolmap)} & Điểm SfM (200 ảnh) & \textbf{0.068} & 1.170 & \textbf{3.876} & \textbf{0.148} & \textbf{0.951} & Thưa (~392 điểm/ảnh) \\
-\texttt{full2\_r18} & Điểm SfM (200 ảnh) & 0.106 & \textbf{0.770} & 4.669 & 0.151 & 0.883 & Dày đặc mọi pixel \\
-\texttt{base\_r50} & Điểm SfM (200 ảnh) & 0.095 & \textbf{0.763} & 4.593 & 0.144 & 0.897 & Dày đặc mọi pixel \\
-\bottomrule
-\end{tabular}}
-\end{table}
-
-SfM thưa đạt AbsRel rất thấp ($0.068$) trên các điểm đặc trưng SIFT dựng được, nhưng chỉ cung cấp khoảng 392 điểm/ảnh, có SqRel cao ($1.170$) do điểm ngoại lai, và không tất định (có thể thất bại khi khởi tạo quỹ đạo). Ngược lại, mô hình học sâu tự giám sát luôn trả về bản đồ độ sâu dày đặc cho mọi pixel một cách ổn định.
-
-\subsection{Khôi phục độ sâu tuyệt đối, Tối ưu GPU và Kết quả định tính}
-\begin{itemize}[leftmargin=1.5em]
-  \item \textbf{Độ sâu theo mét không dùng GT:} Khớp mặt phẳng mặt đường RANSAC với độ cao camera $1.65\,\text{m}$ cho \texttt{base\_r18} đạt AbsRel $0.131$, RMSE $5.058$ (sai lệch tỷ lệ trung bình chỉ $-5.2\%$ so với median-GT); \texttt{base\_r50} đạt AbsRel $0.127$, RMSE $4.935$ ($-4.9\%$).
-  \item \textbf{Tối ưu bước huấn luyện GPU:} Sử dụng biên dịch đồ thị tính toán (\texttt{torch.compile}) hợp nhất các phép toán elementwise của warp/SSIM/smoothness rút ngắn thời gian mỗi bước (batch 12, $640\times 192$) từ $112.9\,\text{ms}$ xuống $79.8\,\text{ms}$ (\textbf{tăng tốc $\times 1.42$}, sai khác số học $< 5\times 10^{-5}$).
-  \item \textbf{Triển khai di động:} Xuất thành công mô hình \texttt{mobile\_full2.onnx} ($26.7\,\text{MB}$), sẵn sàng chạy thời gian thực cho ứng dụng cảnh báo khoảng cách.
-\end{itemize}
-
-\begin{figure}[H]
-  \centering
-  \includegraphics[width=0.96\textwidth]{figures/qualitative.png}
-  \caption{So sánh định tính bản đồ độ sâu trên KITTI Eigen test giữa Baseline, Motion Mask, Distillation và Depth Anything V2.}
-  \label{fig:qual}
-\end{figure}
-
-\begin{figure}[H]
-  \centering
-  \includegraphics[width=0.96\textwidth]{figures/worst_base.png}
-  \caption{Phân tích các trường hợp khó nhất của baseline (xe chuyển động cùng tốc độ, bóng đổ mạnh) và cải thiện rõ rệt khi bổ sung chưng cất DA-V2.}
-  \label{fig:worst}
-\end{figure}
-
-% ==================== CHƯƠNG 6 ====================
-\section{Kết luận và Kế hoạch giai đoạn cuối kỳ}
-
-Đến giai đoạn giữa kỳ, đề tài đã hoàn thiện toàn bộ nền tảng học tự giám sát Monodepth2, kiểm chứng định lượng hai cải tiến đề xuất, đối sánh công bằng với Depth Anything V2 và SfM thưa, đồng thời tối ưu GPU và xuất mô hình ONNX di động.
-
-Trong giai đoạn cuối kỳ, nhóm sẽ triển khai ba đầu việc trọng tâm:
-\begin{enumerate}[leftmargin=1.5em]
-  \item Thu thập và tinh chỉnh (\textit{fine-tune}) mô hình trên bộ video giao thông Hà Nội thực tế (mật độ xe máy dày đặc, góc nhìn camera hành trình khác KITTI).
-  \item Hiệu chỉnh thuật toán khôi phục tỷ lệ độ sâu mét theo độ cao camera gắn trên xe máy/ô tô thực tế.
-  \item Hoàn thiện pipeline demo video kết hợp phát hiện đối tượng và hiển thị khoảng cách mét theo thời gian thực.
-\end{enumerate}
-
-\begin{thebibliography}{9}
-\bibitem{godard2019}
+\bibitem{godard2019monodepth2}
 C. Godard, O. Mac Aodha, M. Firman, and G. J. Brostow,
-``Digging into Self-Supervised Monocular Depth Estimation,''
-\textit{Proc. IEEE/CVF Int. Conf. Computer Vision (ICCV)}, 2019.
+``Digging Into Self-Supervised Monocular Depth Estimation,''
+\textit{Proceedings of the IEEE/CVF International Conference on Computer Vision (ICCV)}, pp. 3828--3838, 2019.
 
-\bibitem{yang2024}
+\bibitem{eigen2014depth}
+D. Eigen, C. Puhrsch, and R. Fergus,
+``Depth Map Prediction from a Single Image using a Multi-Scale Deep Network,''
+\textit{Advances in Neural Information Processing Systems (NeurIPS)}, vol. 27, 2014.
+
+\bibitem{garg2016unsupervised}
+R. Garg, V. K. BG, G. Carneiro, and I. Reid,
+``Unsupervised CNN for Single View Depth Estimation: Geometry to the Rescue,''
+\textit{European Conference on Computer Vision (ECCV)}, pp. 740--756, 2016.
+
+\bibitem{zhou2017unsupervised}
+T. Zhou, M. Brown, N. Snavely, and D. G. Lowe,
+``Unsupervised Learning of Depth and Ego-Motion from Video,''
+\textit{IEEE Conference on Computer Vision and Pattern Recognition (CVPR)}, pp. 1851--1858, 2017.
+
+\bibitem{geiger2013kitti}
+A. Geiger, P. Lenz, C. Stiller, and R. Urtasun,
+``Vision meets Robotics: The KITTI Dataset,''
+\textit{The International Journal of Robotics Research (IJRR)}, vol. 32, no. 11, pp. 1231--1237, 2013.
+
+\bibitem{yang2024dav2}
 L. Yang, B. Kang, Z. Huang, Z. Zhao, X. Xu, J. Feng, and H. Zhao,
 ``Depth Anything V2,''
 \textit{Advances in Neural Information Processing Systems (NeurIPS)}, 2024.
 
-\bibitem{schonberger2016}
+\bibitem{ranftl2020midas}
+R. Ranftl, K. Lasinger, D. Hafner, K. Schindler, and V. Koltun,
+``Towards Robust Monocular Depth Estimation: Mixing Datasets for Zero-Shot Cross-Dataset Transfer,''
+\textit{IEEE Transactions on Pattern Analysis and Machine Intelligence (TPAMI)}, vol. 44, no. 3, pp. 1623--1637, 2022.
+
+\bibitem{schonberger2016sfm}
 J. L. Sch\"onberger and J.-M. Frahm,
 ``Structure-from-Motion Revisited,''
-\textit{Proc. IEEE Conf. Computer Vision and Pattern Recognition (CVPR)}, 2016.
+\textit{IEEE Conference on Computer Vision and Pattern Recognition (CVPR)}, pp. 4104--4113, 2016.
 
-\bibitem{geiger2012}
-A. Geiger, P. Lenz, and R. Urtasun,
-``Are we ready for Autonomous Driving? The KITTI Vision Benchmark Suite,''
-\textit{Proc. IEEE Conf. Computer Vision and Pattern Recognition (CVPR)}, 2012.
+\bibitem{wang2004ssim}
+Z. Wang, A. C. Bovik, H. R. Sheikh, and E. P. Simoncelli,
+``Image Quality Assessment: From Error Visibility to Structural Similarity,''
+\textit{IEEE Transactions on Image Processing}, vol. 13, no. 4, pp. 600--612, 2004.
+
+\bibitem{wang2018learning}
+C. Wang, J. M. Buenaposada, R. Zhu, and S. Lucey,
+``Learning Depth from Monocular Videos using Direct Methods,''
+\textit{IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)}, pp. 2022--2030, 2018.
+
+\bibitem{he2016resnet}
+K. He, X. Zhang, S. Ren, and J. Sun,
+``Deep Residual Learning for Image Recognition,''
+\textit{IEEE Conference on Computer Vision and Pattern Recognition (CVPR)}, pp. 770--778, 2016.
+
+\bibitem{howard2019mobilenetv3}
+A. Howard et al.,
+``Searching for MobileNetV3,''
+\textit{IEEE/CVF International Conference on Computer Vision (ICCV)}, pp. 1314--1324, 2019.
+
+\bibitem{fischler1981ransac}
+M. A. Fischler and R. C. Bolles,
+``Random Sample Consensus: A Paradigm for Model Fitting with Applications to Image Analysis and Automated Cartography,''
+\textit{Communications of the ACM}, vol. 24, no. 6, pp. 381--395, 1981.
+
+\bibitem{oquab2024dinov2}
+M. Oquab et al.,
+``DINOv2: Learning Robust Visual Features without Supervision,''
+\textit{Transactions on Machine Learning Research (TMLR)}, 2024.
+
+\bibitem{jocher2024yolo11}
+G. Jocher and J. Qiu,
+``Ultralytics YOLO11,''
+Ultralytics Technical Documentation, 2024.
+
 \end{thebibliography}
 
 \end{document}

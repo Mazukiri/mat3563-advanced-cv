@@ -1,0 +1,134 @@
+\chapter[Độ sâu Mét, Tối ưu GPU và Di động]{Khôi phục Độ sâu theo Mét không cần LiDAR, Tối ưu hóa GPU và Triển khai Di động}
+
+Để một hệ thống ước lượng độ sâu tự giám sát vượt qua ranh giới của một thí nghiệm học thuật và tiến tới sản phẩm ứng dụng thực tế (cảnh báo khoảng cách theo mét trên xe máy/ô tô), chúng ta phải giải quyết ba bài toán kỹ thuật then chốt: (1) khôi phục đơn vị \textbf{mét tuyệt đối} mà không cần LiDAR lúc suy luận; (2) đo đạc và tối ưu hóa tốc độ tính toán trên GPU một cách khoa học thay vì đoán mò; và (3) đóng gói mô hình gọn nhẹ sang định dạng di động ONNX kèm kiểm thử stress-test trên video thực tế ngoài tập KITTI.
+
+\section{Khôi phục tỷ lệ mét không cần GT bằng RANSAC + SVD trên mặt đường}
+
+\subsection{Cơ sở hình học của thuật toán \texttt{ground\_scale}}
+Mọi mạng độ sâu tự giám sát đơn ảnh đều xuất ra bản đồ độ sâu tương đối $\hat{D}(u, v)$ chỉ sai khác độ sâu thực tế đúng một hệ số nhân dương $s > 0$ (tức $D_{\text{mét}} \approx s \cdot \hat{D}$). Để xác định $s$ ngay trong lúc suy luận mà \textbf{không sử dụng bất kỳ thông tin ground truth nào}, ta khai thác một đại lượng vật lý luôn biết trước và cố định khi lắp đặt camera lên phương tiện: \textbf{độ cao lắp camera so với mặt đường $h_{\text{cam}}$} (trên xe KITTI là $h_{\text{cam}} = 1{,}65\text{ m}$; trên giá đỡ xe máy Hà Nội khoảng $1{,}0\text{--}1{,}3\text{ m}$).
+
+Thuật toán \texttt{ground\_scale} cài đặt trong \texttt{code/eval\_kitti.py} thực hiện 4 bước:
+\begin{enumerate}
+  \item \textbf{Chọn vùng ứng viên mặt đường và chiếu ngược 3D:} Trích vùng chữ nhật đáy--giữa khung ảnh $640\times 192$ với $y \in [0{,}7H, H)$ và $x \in [0{,}3W, 0{,}7W)$ (tổng cộng $58 \times 256 = 14.848$ điểm ảnh nằm ngay phía trước mũi xe, nơi xác suất thuộc mặt đường cao nhất), rồi chiếu ngược ra tập điểm 3D chưa có tỷ lệ $P = \{X_i\}$:
+  \begin{equation}
+    X_i = \left(\frac{u_i - c_x}{f_x}\hat{z}_i,\; \frac{v_i - c_y}{f_y}\hat{z}_i,\; \hat{z}_i\right)^\top.
+  \end{equation}
+  \item \textbf{Khớp mặt phẳng bền vững bằng RANSAC có ràng buộc vật lý:} Lặp 200 vòng chọn ngẫu nhiên 3 điểm không thẳng hàng $(a, b, c)$, tính vector pháp tuyến đơn vị $n = \frac{(b-a)\times(c-a)}{\|(b-a)\times(c-a)\|_2}$. Ta chỉ chấp nhận các giả thuyết mặt phẳng \textbf{gần nằm ngang} thỏa mãn $|n_y| \ge 0{,}8$ (góc nghiêng tối đa $\arccos(0{,}8) \approx 36{,}9^\circ$ so với trục đứng $y$ của camera), tránh bị đánh lừa bởi đuôi xe hoặc tường thẳng đứng lọt vào vùng đáy ảnh. Các điểm nội lai (\textit{inliers}) được đếm với ngưỡng khoảng cách thích ứng theo độ sâu trung vị: $|n^\top X_i - n^\top a| < 0{,}05 \cdot \operatorname{median}(\hat{z})$.
+  \item \textbf{Tinh chỉnh pháp tuyến bằng SVD:} Trên tập inliers tốt nhất $Q = \{X_i\}_{i \in \mathcal{I}}$ có trọng tâm $c_0 = \frac{1}{|\mathcal{I}|}\sum X_i$, ta thực hiện phân tích giá trị suy biến mỏng (\textit{thin SVD}) trên ma trận lệch tâm $Q - c_0$ (tránh cấp phát ma trận trực giao $U$ kích thước $N\times N$) và lấy vector kỳ dị phải ứng với giá trị kỳ dị nhỏ nhất làm vector pháp tuyến tinh chỉnh $n^*$.
+  \item \textbf{Suy ra hệ số tỷ lệ mét:} Khoảng cách vuông góc từ tâm camera $(0,0,0)$ tới mặt phẳng đường trong không gian chưa có tỷ lệ là $\hat{h} = |n^{*\top} c_0|$; do đó tỷ lệ mét là:
+  \begin{equation}
+    s_{\text{RANSAC}} = \frac{h_{\text{cam}}}{|n^{*\top} c_0|}.
+    \label{eq:ransac_scale}
+  \end{equation}
+\end{enumerate}
+
+\subsection{Đánh giá trên 697 ảnh Eigen test và giải mã độ lệch tỷ lệ hệ thống}
+Bảng~\ref{tab:metric_eval} và Hình~\ref{fig:metric_gpu}(a) tổng hợp kết quả đánh giá độ sâu theo mét hoàn toàn không dùng GT cho 11 cấu hình mô hình (trên 19 run) trên toàn bộ 697 ảnh KITTI Eigen test.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\caption[Đánh giá độ sâu theo đơn vị mét tuyệt đối]{Đánh giá độ sâu theo đơn vị \textbf{mét tuyệt đối — KHÔNG dùng GT} trên 697 ảnh Eigen test bằng thuật toán RANSAC+SVD mặt đường ($h_{\text{cam}} = 1{,}65\text{ m}$). Ghi nhận 0/697 lỗi hội tụ (\texttt{scale\_nan = 0}) trên mọi mô hình.}
+\label{tab:metric_eval}
+\setlength{\tabcolsep}{4.2pt}
+\resizebox{\textwidth}{!}{\begin{tabular}{@{}lcccccccl@{}}
+\toprule
+\textbf{Mô hình (không dùng GT)} & \textbf{AbsRel$\downarrow$} & \textbf{SqRel$\downarrow$} & \textbf{RMSE$\downarrow$} & \textbf{RMSE$_{\log}\downarrow$} & \textbf{$\delta_1\uparrow$} & \textbf{$\delta_2\uparrow$} & \textbf{$\delta_3\uparrow$} & \textbf{Lệch $s$ vs GT} \\
+\midrule
+\rowcolor{HUSGoodBg}
+\textbf{\texttt{base\_r50}} & \textbf{0,127} & \textbf{0,925} & \textbf{4,935} & \textbf{0,209} & \textbf{0,844} & 0,948 & 0,976 & $-4{,}9\%$ \\
+\texttt{base\_r18} (3 seed) & 0,131 $\pm$ 0,002 & 1,010 $\pm$ 0,058 & 5,058 $\pm$ 0,031 & 0,212 $\pm$ 0,002 & 0,839 & 0,947 & 0,975 & $-5{,}2\%$ \\
+\texttt{motion2\_r18} (3 seed) & 0,134 $\pm$ 0,002 & 1,076 $\pm$ 0,061 & 5,061 $\pm$ 0,023 & 0,213 $\pm$ 0,001 & 0,839 & 0,944 & 0,973 & $-5{,}0\%$ \\
+\texttt{motion\_r18} (Vòng 1) & 0,149 & 1,166 & 5,155 & 0,216 & 0,818 & 0,937 & 0,974 & $-2{,}9\%$ \\
+\midrule
+\rowcolor{RowHi}
+\textbf{\texttt{full2\_r18\_w005}} & \textbf{0,139} & 1,027 & \textbf{5,000} & \textbf{0,209} & \textbf{0,836} & \textbf{0,951} & 0,979 & $-6{,}7\%$ \\
+\texttt{full2\_r18\_w05} & 0,148 & 0,959 & 5,155 & 0,219 & 0,808 & 0,947 & \textbf{0,981} & $-7{,}3\%$ \\
+\texttt{distill\_r18} (3 seed) & 0,151 $\pm$ 0,002 & 1,020 $\pm$ 0,085 & 5,155 $\pm$ 0,034 & 0,220 $\pm$ 0,001 & 0,808 & 0,946 & 0,979 & $-8{,}3\%$ \\
+\texttt{full2\_r18} (3 seed) & 0,150 $\pm$ 0,001 & 0,983 $\pm$ 0,020 & 5,148 $\pm$ 0,022 & 0,219 $\pm$ 0,001 & 0,807 & 0,948 & 0,980 & $-8{,}2\%$ \\
+\texttt{full\_r18} & 0,156 & 1,085 & 5,338 & 0,226 & 0,790 & 0,945 & 0,979 & $-8{,}7\%$ \\
+\rowcolor{RowAlt}
+\texttt{mobile\_full} (6,7M) & 0,151 & 0,996 & 5,219 & 0,222 & 0,799 & 0,947 & 0,980 & $-8{,}5\%$ \\
+\rowcolor{RowAlt}
+\texttt{mobile\_full2} (6,7M) & 0,151 & 1,013 & 5,167 & 0,220 & 0,804 & 0,949 & \textbf{0,981} & $-8{,}1\%$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Hai phát hiện hết sức giá trị từ Bảng~\ref{tab:metric_eval}:
+\begin{enumerate}
+  \item \textbf{Độ tin cậy hội tụ tuyệt đối và mức sai số khả dụng:} Trên toàn bộ $19 \times 697 = 13.243$ lượt ảnh kiểm thử, số khung không tìm được mặt phẳng hợp lệ là đúng \textbf{0 (\texttt{scale\_nan = 0})}. Không cần bất kỳ nhãn LiDAR nào lúc suy luận, \texttt{base\_r18} vẫn đạt $\text{AbsRel} = 0{,}131 \pm 0{,}002$, $\text{RMSE} = 5{,}058\text{ m}$ và $83{,}9\%$ điểm có sai số dưới $\pm 25\%$ (\texttt{base\_r50} đạt $0{,}127$ và $4{,}935\text{ m}$); trong khi \texttt{full2\_r18\_w005} đạt $\text{RMSE} = \mathbf{5{,}000\text{ m}}$ và $\delta_2 = \mathbf{0{,}951}$ tốt nhất nhóm R18.
+  \item \textbf{Giải mã nguyên nhân gốc của độ lệch tỷ lệ âm có hệ thống ($-4{,}9\%$ đến $-8{,}7\%$):} Quan sát cột cuối cùng, tỷ lệ $s_{\text{RANSAC}}$ \emph{luôn nhỏ hơn một cách có hệ thống} so với tỷ lệ $s_{\text{GT}}$ (tức thuật toán luôn ước lượng dư độ cao camera $\hat{h}$, dẫn tới dự đoán vật thể hơi gần hơn thực tế khoảng $5\%\text{--}8\%$). Có hai nguyên nhân vật lý--toán học kết hợp:
+  \begin{itemize}
+    \item \textit{Trên mọi mô hình ($-5\%$ ở baseline):} Vùng mặt đường đáy ảnh $y \in [0{,}7H, H)$ nằm rất gần camera ($4\text{--}9\text{ m}$), chịu ảnh hưởng của góc chúc nhẹ (\textit{pitch}) theo độ dốc/giảm xóc xe và sai khác giữa tiêu cự chuẩn hóa trung bình $K_{\text{norm}}$ của Monodepth2 với tiêu cự hiệu chuẩn riêng của từng ngày KITTI.
+    \item \textit{Tăng thêm $-3\%$ ở các mô hình có chưng cất ($-8{,}2\%$ đến $-8{,}7\%$ ở $w=0{,}2$, nhưng giảm xuống $-6{,}7\%$ ở $w=0{,}05$):} Bởi $\mathcal{L}_{\text{SSI}}$ là hàm mất mát bất biến dịch chuyển trên disparity, nó cho phép dịch nhẹ một hằng số $b$ trong biểu diễn $\hat{d} \approx a \cdot d_{\text{true}} + b$. Khi $b \neq 0$, hệ số tỷ lệ cục bộ $s(Z) = D_{\text{true}}/\hat{D}$ \textbf{không còn là hằng số theo khoảng cách $Z$} mà thay đổi dần giữa miền mặt đường rất gần ($5\text{ m}$, nơi RANSAC đo $\hat{h}$) và miền trung vị toàn ảnh ($12{,}2\text{ m}$, nơi $s_{\text{GT}}$ được đo)! Đây là lời giải thích thống nhất nối liền cả Chương 5, Chương 6 và Chương 7 — đồng thời chỉ ra cách khắc phục rất đơn giản khi triển khai thực tế: nhân thêm một hệ số hiệu chuẩn tĩnh $c_{\text{cal}} \approx 1{,}05\text{--}1{,}08$ đo một lần trên tập validation hoặc giảm trọng số chưng cất về $w = 0{,}05$.
+  \end{itemize}
+\end{enumerate}
+
+\section{Tối ưu hóa GPU cho phép Warp và Hàm mất mát (\texttt{bench\_step.py})}
+
+Một mục tiêu kỹ thuật quan trọng của đề tài là khảo sát khả năng tăng tốc bước huấn luyện trên phần cứng GPU cho hai phép toán tốn tài nguyên của học tự giám sát: phép chiếu/lấy mẫu ảnh (\textit{warping}) và hàm mất mát cấu trúc SSIM đa scale. Script \texttt{code/bench\_step.py} thiết lập phép đo vi mô hoàn toàn sạch trên \textbf{1 GCD AMD MI250} (batch size $12$, kích thước $640\times 192$, dữ liệu tổng hợp trên GPU để loại trừ 100\% nhiễu từ DataLoader; đo trung bình 40 bước liên tiếp có đồng bộ \texttt{torch.cuda.synchronize()} sau 10--15 bước warmup) cho 5 biến thể:
+\begin{enumerate}
+  \item \texttt{base}: đúng như \texttt{md2.py} (warp từng khung nguồn $I_{t-1}, I_{t+1}$ riêng lẻ; SSIM gọi 5 lần \texttt{avg\_pool2d} $3\times 3$ trên $x, y, x^2, y^2, xy$).
+  \item \texttt{batched}: gộp cả hai khung nguồn theo chiều batch ($2B = 24$) để gọi duy nhất một lần \texttt{Projector}, \texttt{grid\_sample} và \texttt{photometric} cho mỗi scale.
+  \item \texttt{fusedssim}: gộp thủ công 5 thống kê $[x, y, x^2, y^2, xy]$ dọc theo chiều kênh (tạo tensor $15$ kênh) để thay 5 lời gọi \texttt{avg\_pool2d} bằng duy nhất 1 lời gọi.
+  \item \texttt{both}: kết hợp đồng thời \texttt{batched} và \texttt{fusedssim}.
+  \item \texttt{compile}: áp dụng \texttt{torch.compile} lên đồng thời \texttt{DepthNet}, \texttt{PoseNet} và hàm mất mát \texttt{loss\_fn}.
+\end{enumerate}
+
+\begin{table}[htbp]
+\centering
+\small
+\caption[Kết quả benchmark thời gian 1 bước huấn luyện đầy đủ]{Kết quả benchmark thời gian 1 bước huấn luyện đầy đủ (forward + loss + backward + Adam) trên 1 GCD AMD MI250 (batch 12, $640\times 192$, trích trực tiếp từ \texttt{logs/bench\_step\_.json}).}
+\label{tab:gpu_bench}
+\begin{tabularx}{\textwidth}{@{}lrrrY@{}}
+\toprule
+\textbf{Biến thể tối ưu} & \textbf{ms / bước$\downarrow$} & \textbf{Tăng tốc$\uparrow$} & \textbf{Loss bước 0} & \textbf{Phân tích hành vi phần cứng} \\
+\midrule
+\texttt{base} (như \texttt{md2.py}) & 112,9 & $\times 1{,}00$ & 0,387601 & Mốc chuẩn đối chiếu. \\
+\rowcolor{RowAlt}
+\texttt{batched} (warp 2 ảnh cùng lúc) & 112,1 & $\times 1{,}01$ & 0,387601 & Gần như không đổi (kernel launch đã rất nhỏ). \\
+\rowcolor{HUSAlertBg}
+\texttt{fusedssim} (5 \texttt{avg\_pool} $\to$ 1) & 123,5 & \textcolor{HUSAlert}{\textbf{$\times 0{,}91$}} & 0,387601 & \textbf{Chậm đi $-9\%$!} \texttt{torch.cat} 15 kênh tăng lưu lượng HBM. \\
+\texttt{both} (\texttt{batched + fusedssim}) & 122,4 & $\times 0{,}92$ & 0,387601 & Vẫn chịu gánh nặng lưu lượng bộ nhớ của \texttt{cat}. \\
+\rowcolor{HUSGoodBg}
+\textbf{\texttt{both + torch.compile}} & \textbf{79,8} & \textbf{$\times 1{,}42$} & 0,387549 & \textbf{Nhanh nhất (+41,5\%)}; sai khác số học chỉ $5{,}2\times 10^{-5}$. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{fig_metric_gpu_bench.png}
+  \caption[Đánh giá khả năng triển khai và hiệu năng hệ thống]{Đánh giá khả năng triển khai và hiệu năng hệ thống: (a) đối chiếu \texttt{AbsRel} giữa Median Scaling và RANSAC không GT ($h=1{,}65\text{ m}$) kèm độ lệch tỷ lệ hệ thống; (b) kết quả benchmark tối ưu hóa bước huấn luyện trên 1 GCD AMD MI250.}
+  \label{fig:metric_gpu}
+\end{figure}
+
+\begin{insightbox}{Bài học hệ thống ngược trực giác từ \texttt{bench\_step.py}}
+Thoạt nhìn, việc gom 5 lời gọi lọc trung bình \textit{average pooling} thành 1 lời gọi duy nhất nghe có vẻ là một tối ưu hiển nhiên. Thực đo ở Bảng~\ref{tab:gpu_bench} chứng minh \textbf{điều ngược lại}: thao tác ghép 5 bản đồ thống kê $(x, y, x^2, y^2, xy)$ theo chiều kênh bắt buộc GPU phải cấp phát và ghi một tensor trung gian phình to gấp $5\times$ ($15$ kênh thay vì $3$ kênh) xuống bộ nhớ toàn cục HBM rồi đọc ngược lên, làm tốc độ \textbf{giảm còn $\times 0{,}91$} ($123{,}5\text{ ms}$) vì bài toán bị nghẽn băng thông bộ nhớ (\textit{memory-bandwidth bound}). Trái lại, trình biên dịch đồ thị \texttt{torch.compile} (TorchInductor) hợp nhất tự động các phép toán elementwise của warp, SSIM và smoothness ngay trên thanh ghi/SRAM mà không ghi mảng trung gian ra HBM, giúp rút ngắn thời gian mỗi bước xuống \textbf{79,8 ms ($\times 1{,}42$)} (tương đương tiết kiệm gần $40\text{ phút}$ cho mỗi lần huấn luyện 20 epoch) trong khi sai khác giá trị loss chỉ $5{,}2\times 10^{-5}$ do thứ tự cộng số thực dấu phẩy động.
+\end{insightbox}
+
+\section{Xuất ONNX di động và Kiểm thử Stress-Test trên Video thực tế}
+
+\subsection{Đóng gói mô hình ONNX (\texttt{export\_onnx.py})}
+Để sẵn sàng tích hợp vào ứng dụng di động (ONNX Runtime Mobile, CoreML trên iOS hoặc TFLite/NNAPI trên Android), nhóm bọc nhánh suy luận sạch của \texttt{DepthNet} (chỉ xuất bản đồ disparity scale 0 \texttt{[1, 1, 192, 640]} từ ảnh RGB đầu vào \texttt{[1, 3, 192, 640]} trong $[0, 1]$, bỏ hoàn toàn PoseNet và 3 đầu giải mã phụ) sang chuẩn ONNX opset 17:
+\begin{itemize}
+  \item \texttt{results/full\_r18.onnx}: \textbf{54,68 MiB} ($57{,}335\text{ MB}$), $14{,}84\text{M}$ tham số (độ chính xác \texttt{fp32}).
+  \item \texttt{results/mobile\_full.onnx} và \texttt{results/mobile\_full2.onnx}: \textbf{25,52 MiB} ($26{,}762\text{ MB}$), $6{,}69\text{M}$ tham số — gọn nhẹ hoàn toàn phù hợp đóng gói trực tiếp vào ứng dụng smartphone (và có thể thu gọn thêm $\approx 4\times$ xuống $\approx 6{,}5\text{ MiB}$ khi áp dụng lượng tử hóa INT8).
+\end{itemize}
+
+\subsection{Pipeline suy luận video đầu--cuối và Stress-Test ngoài miền (\texttt{demo\_video.py})}
+Script \texttt{code/demo\_video.py} hiện thực hóa hoàn chỉnh luồng xử lý thời gian thực: (1) cắt video đầu vào về tỷ lệ $10:3$ thiên đáy (\texttt{y0 = 0.6*(h-th)}) và resize $640\times 192$; (2) chạy \texttt{DepthNet} ra bản đồ độ sâu tương đối; (3) ước lượng hệ số tỷ lệ mét $s_t$ bằng \texttt{ground\_scale} và làm mượt theo thời gian bằng trung bình trượt hàm mũ (\textbf{EMA}: $\bar{s}_t = 0{,}9\,\bar{s}_{t-1} + 0{,}1\,s_t$) để triệt tiêu rung lắc giữa các khung; (4) phát hiện phương tiện/người bằng YOLO11m-seg và tính khoảng cách từng đối tượng bằng \textbf{trung vị độ sâu của riêng nửa dưới mặt nạ phân đoạn} (gần điểm bánh xe/chân tiếp xúc mặt đường, tránh rò nền ở nửa trên).
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{fig_demo_frames.png}
+  \caption[Kiểm thử out-of-domain stress test của pipeline...]{Kiểm thử \textit{out-of-domain stress test} của pipeline \texttt{demo\_video.py} trên hai video thực tế hoàn toàn ngoài tập KITTI (\texttt{full\_r18\_traffic.mp4}, 300 khung; và \texttt{full\_r18\_riding.mp4}, 104 khung). Mỗi khung gồm ảnh RGB gắn khung bao + khoảng cách mét phía trên và bản đồ độ sâu Magma phía dưới.}
+  \label{fig:demo_frames}
+\end{figure}
+
+Hình~\ref{fig:demo_frames} minh họa một kiểm thử trung thực cực kỳ giàu thông tin trên hai video \emph{nằm hoàn toàn ngoài phân bố KITTI} (\texttt{full\_r18\_traffic.mp4} và \texttt{full\_r18\_riding.mp4}):
+\begin{itemize}
+  \item \textbf{Khả năng tổng quát hóa cấu trúc độ sâu tương đối (hàng dưới — \texttt{Riding}):} Dù tập huấn luyện KITTI không hề chứa ngựa, hàng rào trường đua hay cọc tiêu giao thông mềm, bản đồ disparity Magma ở nửa dưới khung hình vẫn tách bạch rõ hình bóng con ngựa, người cưỡi, hai cọc tiêu cận cảnh và hàng rào nền phía sau với thứ tự gần--xa hợp lý; hệ số \texttt{scale} duy trì trong vùng hợp lý ($19{,}4\text{--}36{,}7$).
+  \item \textbf{Điểm gãy trung thực của RANSAC khi sai giả định góc đặt camera (hàng trên — \texttt{Traffic}):} Video \texttt{traffic.mp4} được quay từ một góc máy \textbf{cầu vượt/CCTV nhìn chúc xuống từ trên cao}, không phải camera đặt ngang tầm $h_{\text{cam}} = 1{,}65\text{ m}$ song song mặt đường, đồng thời mặt đường phía đáy ảnh bị hàng loạt ô tô che kín. Kết quả là RANSAC không còn nhìn thấy mặt phẳng đường ngang hợp lệ, đẩy hệ số \texttt{scale} nhảy vọt lên $160{,}20$ (ở khung 1) và làm khoảng cách ước lượng bị phóng đại sai ($203{,}9\text{ m}$). Kiểm thử này khẳng định một yêu cầu kỹ thuật thiết yếu cho giai đoạn cuối kỳ tại Hà Nội: góc đặt camera phải cố định hướng ngang trên xe (không nhìn chúc xuống quá sâu), kết hợp loại bỏ mask phương tiện khỏi vùng đáy ảnh trước khi chạy RANSAC mặt đường!
+\end{itemize}
